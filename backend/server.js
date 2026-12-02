@@ -2,6 +2,8 @@ require('dotenv').config();
 
 const express = require('express');
 const cors = require('cors');
+const db = require('./config/db');
+const { registerGracefulShutdown } = require('./config/gracefulShutdown');
 const { errorHandler } = require('./middleware/errorHandler');
 const roomRoutes = require('./routes/roomRoutes');
 const bookingRoutes = require('./routes/bookingRoutes');
@@ -30,13 +32,45 @@ app.use(express.urlencoded({ extended: true }));
 
 // --------------- Routes ---------------
 
-// Health check
-app.get('/api/health', (_req, res) => {
-  res.json({
-    success: true,
-    message: 'TENZAL Luxury Resort API is running',
-    timestamp: new Date().toISOString(),
-  });
+// Health check (verifies actual database connectivity)
+app.get('/api/health', async (_req, res) => {
+  try {
+    const health = await db.checkHealth();
+    res.json({
+      success: true,
+      message: 'TENZAL Luxury Resort API is running',
+      database: health.mode === 'memory' ? 'memory' : 'connected',
+      timestamp: new Date().toISOString(),
+    });
+  } catch (error) {
+    res.status(503).json({
+      success: false,
+      message: 'TENZAL Luxury Resort API database check failed',
+      database: 'disconnected',
+      timestamp: new Date().toISOString(),
+    });
+  }
+});
+
+// Database health check
+app.get('/api/db-health', async (_req, res) => {
+  try {
+    const health = await db.checkHealth();
+    res.status(200).json({
+      status: 'ok',
+      database: health.mode === 'memory' ? 'memory' : 'connected',
+      driver: health.driver,
+      ...(health.db_time ? { db_time: health.db_time } : {}),
+      timestamp: new Date().toISOString(),
+    });
+  } catch (error) {
+    res.status(503).json({
+      status: 'error',
+      database: 'disconnected',
+      message: 'Database health check failed',
+      timestamp: new Date().toISOString(),
+    });
+  }
 });
 
 // API routes
@@ -60,10 +94,23 @@ app.use(errorHandler);
 
 // --------------- Start Server ---------------
 
+async function startServer() {
+  try {
+    await db.initialize();
+    const server = app.listen(PORT, () => {
+      console.log(`TENZAL Luxury Resort API running on http://localhost:${PORT}`);
+    });
+    registerGracefulShutdown(server, db);
+    return server;
+  } catch (error) {
+    console.error('[Server] Startup failed:', error.message);
+    process.exit(1);
+  }
+}
+
 if (require.main === module) {
-  app.listen(PORT, () => {
-    console.log(`TENZAL Luxury Resort API running on http://localhost:${PORT}`);
-  });
+  startServer();
 }
 
 module.exports = app;
+module.exports.startServer = startServer;

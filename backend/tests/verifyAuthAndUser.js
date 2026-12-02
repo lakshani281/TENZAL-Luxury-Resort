@@ -3,6 +3,10 @@
  * Student ID: 22CIS0274
  */
 
+if (process.env.NODE_ENV !== 'production') {
+  process.env.DB_USE_MEMORY = process.env.DB_USE_MEMORY || 'true';
+}
+
 const http = require('http');
 const app = require('../server');
 

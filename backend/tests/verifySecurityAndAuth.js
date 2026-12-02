@@ -5,6 +5,10 @@
  * Operates against local in-memory database fallback (no production DB writes).
  */
 
+if (process.env.NODE_ENV !== 'production') {
+  process.env.DB_USE_MEMORY = process.env.DB_USE_MEMORY || 'true';
+}
+
 const http = require('http');
 const jwt = require('jsonwebtoken');
 const app = require('../server');

@@ -1,4 +1,4 @@
-const db = require('../config/db');
+const db = require('../../config/db');
 
 /**
  * Format database row into standard FoodItem entity.
