@@ -7,11 +7,26 @@ const aboutService = require('../services/aboutService');
 const { validateAboutContent } = require('../validators/aboutValidator');
 
 /**
- * GET /api/about (Public)
+ * GET /api/about (Public — published content only)
  */
 async function getAboutContent(_req, res, next) {
   try {
-    const content = await aboutService.getAboutContent();
+    const content = await aboutService.getAboutContent({ includeDraft: false });
+    res.json({
+      success: true,
+      data: content,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * GET /api/about/manage (Admin only — includes draft content)
+ */
+async function getManageAboutContent(_req, res, next) {
+  try {
+    const content = await aboutService.getAboutContent({ includeDraft: true });
     res.json({
       success: true,
       data: content,
@@ -48,5 +63,6 @@ async function updateAboutContent(req, res, next) {
 
 module.exports = {
   getAboutContent,
+  getManageAboutContent,
   updateAboutContent,
 };

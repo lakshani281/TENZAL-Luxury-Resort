@@ -2,15 +2,21 @@ const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const db = require('../config/db');
+const { buildCorsOptions } = require('../config/corsConfig');
+const { helmetOptions } = require('../config/helmetConfig');
+const { errorHandler } = require('../middleware/errorHandler');
 const foodRoutes = require('./routes/food.routes');
 
 const app = express();
+const corsOptions = buildCorsOptions();
 
 // Security and request parsing middleware
-app.use(helmet());
-app.use(cors());
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.disable('x-powered-by');
+app.use(helmet(helmetOptions));
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
 // Server health check endpoint
 app.get('/api/health', (req, res) => {
@@ -45,5 +51,8 @@ app.get('/api/db-health', async (req, res) => {
 
 // Food Ordering API routes
 app.use('/api/food', foodRoutes);
+
+// Global error handler
+app.use(errorHandler);
 
 module.exports = app;

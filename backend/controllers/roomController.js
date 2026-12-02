@@ -1,4 +1,5 @@
 const roomService = require('../services/roomService');
+const { parsePositiveIntId } = require('../validators/commonValidator');
 
 /**
  * GET /api/rooms
@@ -60,7 +61,8 @@ const checkAllRoomsAvailability = async (req, res, next) => {
  */
 const getRoomById = async (req, res, next) => {
   try {
-    const room = await roomService.getRoomById(req.params.id);
+    const roomId = parsePositiveIntId(req.params.id, 'room ID');
+    const room = await roomService.getRoomById(roomId);
 
     res.json({
       success: true,
@@ -95,7 +97,8 @@ const createRoom = async (req, res, next) => {
  */
 const updateRoom = async (req, res, next) => {
   try {
-    const room = await roomService.updateRoom(req.params.id, req.body);
+    const roomId = parsePositiveIntId(req.params.id, 'room ID');
+    const room = await roomService.updateRoom(roomId, req.body);
 
     res.json({
       success: true,
@@ -113,7 +116,8 @@ const updateRoom = async (req, res, next) => {
  */
 const updateRoomStatus = async (req, res, next) => {
   try {
-    const room = await roomService.updateRoomStatus(req.params.id, req.body.status);
+    const roomId = parsePositiveIntId(req.params.id, 'room ID');
+    const room = await roomService.updateRoomStatus(roomId, req.body.status);
 
     res.json({
       success: true,
@@ -131,6 +135,7 @@ const updateRoomStatus = async (req, res, next) => {
  */
 const checkRoomAvailability = async (req, res, next) => {
   try {
+    const roomId = parsePositiveIntId(req.params.id, 'room ID');
     const { checkIn, checkOut } = req.query;
 
     if (!checkIn || !checkOut) {
@@ -141,7 +146,7 @@ const checkRoomAvailability = async (req, res, next) => {
     }
 
     const availability = await roomService.checkRoomAvailability(
-      req.params.id,
+      roomId,
       checkIn,
       checkOut
     );
