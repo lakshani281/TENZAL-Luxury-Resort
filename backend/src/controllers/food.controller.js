@@ -1,7 +1,7 @@
 const Category = require('../models/category.model');
 const FoodItem = require('../models/foodItem.model');
 const Order = require('../models/order.model');
-const db = require('../config/db');
+const db = require('../../config/db');
 
 /**
  * Controller: Get Food Categories

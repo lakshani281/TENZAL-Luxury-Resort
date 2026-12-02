@@ -1,7 +1,7 @@
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
-const db = require('./config/db');
+const db = require('../config/db');
 const foodRoutes = require('./routes/food.routes');
 
 const app = express();
@@ -25,12 +25,12 @@ app.get('/api/health', (req, res) => {
 // Database health check endpoint
 app.get('/api/db-health', async (req, res) => {
   try {
-    const result = await db.query('SELECT 1 AS connected, NOW() AS db_time;');
+    const health = await db.checkHealth();
     res.status(200).json({
       status: 'ok',
-      database: 'connected',
-      driver: 'PostgreSQL (pg)',
-      db_time: result.rows[0].db_time,
+      database: health.mode === 'memory' ? 'memory' : 'connected',
+      driver: health.driver,
+      ...(health.db_time ? { db_time: health.db_time } : {}),
       timestamp: new Date().toISOString(),
     });
   } catch (error) {

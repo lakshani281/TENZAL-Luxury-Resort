@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const db = require('../config/db');
+const db = require('../../config/db');
 
 /**
  * Valid state machine transitions for in-room dining orders.

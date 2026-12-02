@@ -26,11 +26,15 @@
  * =============================================================================
  */
 
+if (process.env.NODE_ENV !== 'production') {
+  process.env.DB_USE_MEMORY = process.env.DB_USE_MEMORY || 'true';
+}
+
 const http = require('http');
 const jwt = require('jsonwebtoken');
 
 // 1. Safe In-Memory Mocking for Database & Order Model
-const foodDb = require('../src/config/db');
+const foodDb = require('../config/db');
 const Order = require('../src/models/order.model');
 const { JWT_SECRET } = require('../middleware/auth');
 
@@ -57,7 +61,7 @@ foodDb.query = async function (text, params) {
   if (typeof text === 'string' && text.includes('FROM food_items')) {
     return { rows: [MOCK_FOOD_ITEM] };
   }
-  return { rows: [] };
+  return originalFoodDbQuery.apply(this, arguments);
 };
 
 // Mock Order.create in-memory

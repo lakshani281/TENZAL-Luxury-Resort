@@ -27,12 +27,16 @@
  * =============================================================================
  */
 
+if (process.env.NODE_ENV !== 'production') {
+  process.env.DB_USE_MEMORY = process.env.DB_USE_MEMORY || 'true';
+}
+
 const http = require('http');
 const jwt = require('jsonwebtoken');
 
 // 1. Safe In-Memory Mocking for Database & Order Model
-const foodDb = require('../src/config/db');
-const authDb = require('../config/db');
+const foodDb = require('../config/db');
+const authDb = foodDb;
 const Order = require('../src/models/order.model');
 const { JWT_SECRET } = require('../middleware/auth');
 
@@ -210,6 +214,7 @@ const TEST_ORDERS = [
 ];
 
 // Mock database query method to intercept queries and return deterministic test results
+const previousFoodDbQuery = foodDb.query;
 foodDb.query = async function (text, params) {
   const sql = typeof text === 'string' ? text : '';
 
@@ -233,14 +238,8 @@ foodDb.query = async function (text, params) {
   }
 
   // Intercept users table check from User Management authenticate middleware
-  if (sql.includes('FROM users WHERE id =')) {
-    const userId = params[0];
-    if (userId === 999) {
-      // Deactivated user
-      return { rows: [{ id: 999, role_id: 3, is_active: false }] };
-    }
-    const roleId = userId === 1 ? 1 : userId === 10 ? 2 : 3;
-    return { rows: [{ id: userId, role_id: roleId, is_active: true }] };
+  if (sql.includes('FROM users')) {
+    return previousFoodDbQuery.apply(this, arguments);
   }
 
   // Intercept orders table queries
