@@ -161,7 +161,7 @@ const checkRoomAvailability = async (roomId, checkIn, checkOut) => {
   }
 
   const result = await pool.query(
-    `SELECT id, reference, check_in, check_out, guest_name, status
+    `SELECT check_in, check_out
      FROM bookings
      WHERE room_id = $1
        AND status NOT IN ('cancelled')
@@ -169,6 +169,12 @@ const checkRoomAvailability = async (roomId, checkIn, checkOut) => {
        AND check_out > $2`,
     [roomId, checkIn, checkOut]
   );
+
+  // Return only non-identifying date windows; never expose guest PII or booking references publicly
+  const conflictingBookings = result.rows.map((row) => ({
+    check_in: row.check_in,
+    check_out: row.check_out,
+  }));
 
   return {
     room_id: room.id,
@@ -178,8 +184,8 @@ const checkRoomAvailability = async (roomId, checkIn, checkOut) => {
     price_per_night: room.price_per_night,
     check_in: checkIn,
     check_out: checkOut,
-    is_available: result.rows.length === 0,
-    conflicting_bookings: result.rows,
+    is_available: conflictingBookings.length === 0,
+    conflicting_bookings: conflictingBookings,
   };
 };
 

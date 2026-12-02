@@ -5,39 +5,68 @@
 
 const db = require('../config/db');
 
+const DEFAULT_PUBLISHED_ABOUT = {
+  id: 1,
+  title: 'About TENZAL Luxury Boutique Resort',
+  intro: 'A quiet boutique retreat in the misty hills of Haputale, Sri Lanka.',
+  content:
+    'Nestled amidst the emerald slopes of Haputale, TENZAL Luxury Boutique Resort is a tranquil sanctuary of serenity and elegance. Perched high above the clouds with panoramic vistas of the rolling Uva valley, we combine authentic Sri Lankan hospitality with refined contemporary luxury. Every suite is thoughtfully curated with local timber furnishings, deep-soaking bathtubs, private misty balconies, and warm personalized service.',
+  status: 'published',
+};
+
 /**
- * Get About Us resort editorial content
+ * Get About Us resort editorial content.
+ * Public requests only receive published content (draft content is never exposed).
  */
-async function getAboutContent() {
-  const res = await db.query(
-    `SELECT a.id, a.title, a.intro, a.content, a.status, a.updated_at,
-            u.name AS updated_by_name
-     FROM about_content a
-     LEFT JOIN users u ON a.updated_by = u.id
-     ORDER BY a.id ASC
-     LIMIT 1`
-  );
+async function getAboutContent({ includeDraft = false } = {}) {
+  const query = includeDraft
+    ? `SELECT a.id, a.title, a.intro, a.content, a.status, a.updated_at,
+              u.name AS updated_by_name
+       FROM about_content a
+       LEFT JOIN users u ON a.updated_by = u.id
+       ORDER BY a.id ASC
+       LIMIT 1`
+    : `SELECT a.id, a.title, a.intro, a.content, a.status, a.updated_at
+       FROM about_content a
+       WHERE a.status = 'published'
+       ORDER BY a.id ASC
+       LIMIT 1`;
+
+  const res = await db.query(query);
 
   if (!res.rows || res.rows.length === 0) {
+    if (includeDraft) {
+      return {
+        ...DEFAULT_PUBLISHED_ABOUT,
+        updated_at: new Date(),
+      };
+    }
     return {
-      id: 1,
-      title: 'About TENZAL Luxury Boutique Resort',
-      intro: 'A quiet boutique retreat in the misty hills of Haputale, Sri Lanka.',
-      content:
-        'Nestled amidst the emerald slopes of Haputale, TENZAL Luxury Boutique Resort is a tranquil sanctuary of serenity and elegance. Perched high above the clouds with panoramic vistas of the rolling Uva valley, we combine authentic Sri Lankan hospitality with refined contemporary luxury. Every suite is thoughtfully curated with local timber furnishings, deep-soaking bathtubs, private misty balconies, and warm personalized service.',
-      status: 'published',
+      ...DEFAULT_PUBLISHED_ABOUT,
       updated_at: new Date(),
     };
   }
 
-  return res.rows[0];
+  const row = res.rows[0];
+  if (!includeDraft) {
+    return {
+      id: row.id,
+      title: row.title,
+      intro: row.intro,
+      content: row.content,
+      status: row.status,
+      updated_at: row.updated_at,
+    };
+  }
+
+  return row;
 }
 
 /**
  * Update About Us content (Admin only)
  */
 async function updateAboutContent(userId, { title, intro, content, status }) {
-  const current = await getAboutContent();
+  const current = await getAboutContent({ includeDraft: true });
 
   const newTitle = title !== undefined ? title.trim() : current.title;
   const newIntro = intro !== undefined ? intro.trim() : current.intro;

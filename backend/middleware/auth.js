@@ -4,10 +4,29 @@
  * Student ID: 22CIS0274
  */
 
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const db = require('../config/db');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'tenzal_luxury_resort_super_secret_jwt_key_2026_secure';
+function resolveJwtSecret(env = process.env) {
+  const secret = (env.JWT_SECRET || '').trim();
+  if (secret !== '') {
+    return secret;
+  }
+
+  if (env.NODE_ENV === 'production') {
+    throw new Error(
+      'Missing required JWT_SECRET configuration in production. Set a strong JWT_SECRET environment variable.'
+    );
+  }
+
+  console.warn(
+    '[Auth] Warning: JWT_SECRET is not set. Using an ephemeral per-process secret for non-production only.'
+  );
+  return crypto.randomBytes(32).toString('hex');
+}
+
+const JWT_SECRET = resolveJwtSecret();
 
 /**
  * Authenticate incoming requests via Bearer JWT token.
@@ -166,5 +185,6 @@ module.exports = {
   authenticate,
   authorize,
   createRateLimiter,
+  resolveJwtSecret,
   JWT_SECRET,
 };

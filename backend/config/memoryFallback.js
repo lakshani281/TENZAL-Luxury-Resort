@@ -376,14 +376,19 @@ function executeMemoryQuery(text, params = []) {
     return { rows: [] };
   }
 
-  // 9. Check room availability conflicts
-  if (/SELECT id, reference, check_in, check_out, guest_name, status FROM bookings WHERE room_id = \$1/i.test(normalized)) {
+  // 9. Check room availability conflicts (date windows only, no guest PII)
+  if (/SELECT (?:id, reference, )?check_in, check_out(?:, guest_name, status)? FROM bookings WHERE room_id = \$1/i.test(normalized)) {
     const [roomId, checkIn, checkOut] = params;
-    const conflicts = memoryStore.bookings.filter((b) => {
-      if (b.room_id !== parseInt(roomId, 10)) return false;
-      if (b.status === 'cancelled') return false;
-      return b.check_in < checkOut && b.check_out > checkIn;
-    });
+    const conflicts = memoryStore.bookings
+      .filter((b) => {
+        if (b.room_id !== parseInt(roomId, 10)) return false;
+        if (b.status === 'cancelled') return false;
+        return b.check_in < checkOut && b.check_out > checkIn;
+      })
+      .map((b) => ({
+        check_in: b.check_in,
+        check_out: b.check_out,
+      }));
     return { rows: conflicts };
   }
 
@@ -847,6 +852,11 @@ function executeMemoryQuery(text, params = []) {
 
   // About Content
   if (/FROM about_content/i.test(normalized)) {
+    if (/status\s*=\s*'published'/i.test(normalized)) {
+      return {
+        rows: memoryStore.about_content.filter((a) => a.status === 'published'),
+      };
+    }
     return { rows: [...memoryStore.about_content] };
   }
 

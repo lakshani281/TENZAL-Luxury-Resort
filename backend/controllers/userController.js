@@ -8,9 +8,11 @@ const authService = require('../services/authService');
 const {
   validateUpdateProfile,
   validateCreateUser,
+  validateAdminUpdateUser,
   validateRoleUpdate,
   validateStatusUpdate,
 } = require('../validators/userValidator');
+const { parsePositiveIntId } = require('../validators/commonValidator');
 const { validateChangePassword } = require('../validators/authValidator');
 
 /**
@@ -99,7 +101,8 @@ async function getAllUsers(req, res, next) {
  */
 async function getUserById(req, res, next) {
   try {
-    const user = await userService.getUserById(parseInt(req.params.id, 10));
+    const userId = parsePositiveIntId(req.params.id, 'user ID');
+    const user = await userService.getUserById(userId);
     res.json({
       success: true,
       data: user,
@@ -139,7 +142,17 @@ async function createUser(req, res, next) {
  */
 async function updateUser(req, res, next) {
   try {
-    const user = await userService.updateUser(parseInt(req.params.id, 10), req.body);
+    const userId = parsePositiveIntId(req.params.id, 'user ID');
+    const validation = validateAdminUpdateUser(req.body);
+    if (!validation.isValid) {
+      return res.status(400).json({
+        success: false,
+        message: 'Validation failed.',
+        errors: validation.errors,
+      });
+    }
+
+    const user = await userService.updateUser(userId, req.body);
     res.json({
       success: true,
       message: 'User updated successfully.',
@@ -155,6 +168,7 @@ async function updateUser(req, res, next) {
  */
 async function updateUserRole(req, res, next) {
   try {
+    const userId = parsePositiveIntId(req.params.id, 'user ID');
     const validation = validateRoleUpdate(req.body);
     if (!validation.isValid) {
       return res.status(400).json({
@@ -164,7 +178,7 @@ async function updateUserRole(req, res, next) {
       });
     }
 
-    const user = await userService.updateUserRole(parseInt(req.params.id, 10), req.body.role);
+    const user = await userService.updateUserRole(userId, req.body.role);
     res.json({
       success: true,
       message: `User role updated to ${user.role}.`,
@@ -180,6 +194,7 @@ async function updateUserRole(req, res, next) {
  */
 async function updateUserStatus(req, res, next) {
   try {
+    const userId = parsePositiveIntId(req.params.id, 'user ID');
     const validation = validateStatusUpdate(req.body);
     if (!validation.isValid) {
       return res.status(400).json({
@@ -190,7 +205,7 @@ async function updateUserStatus(req, res, next) {
     }
 
     const user = await userService.updateUserStatus(
-      parseInt(req.params.id, 10),
+      userId,
       req.body.is_active,
       req.user.id
     );
@@ -210,7 +225,8 @@ async function updateUserStatus(req, res, next) {
  */
 async function deleteUser(req, res, next) {
   try {
-    const result = await userService.deleteUser(parseInt(req.params.id, 10), req.user.id);
+    const userId = parsePositiveIntId(req.params.id, 'user ID');
+    const result = await userService.deleteUser(userId, req.user.id);
     res.json({
       success: true,
       message: result.message,

@@ -1,4 +1,5 @@
 const bookingService = require('../services/bookingService');
+const { parsePositiveIntId, parsePagination } = require('../validators/commonValidator');
 
 /**
  * GET /api/bookings
@@ -7,7 +8,13 @@ const bookingService = require('../services/bookingService');
 const getAllBookings = async (req, res, next) => {
   try {
     const { search, status, page = 1, limit = 20 } = req.query;
-    const result = await bookingService.getAllBookings({ search, status, page, limit });
+    const pagination = parsePagination(page, limit);
+    const result = await bookingService.getAllBookings({
+      search,
+      status,
+      page: pagination.page,
+      limit: pagination.limit,
+    });
 
     res.json({
       success: true,
@@ -42,7 +49,8 @@ const getBookingStats = async (_req, res, next) => {
  */
 const getBookingById = async (req, res, next) => {
   try {
-    const booking = await bookingService.getBookingById(req.params.id);
+    const bookingId = parsePositiveIntId(req.params.id, 'booking ID');
+    const booking = await bookingService.getBookingById(bookingId);
     const userRole = (req.user?.role || '').toLowerCase();
 
     if (!['admin', 'staff'].includes(userRole)) {
@@ -103,7 +111,8 @@ const createBooking = async (req, res, next) => {
  */
 const updateBooking = async (req, res, next) => {
   try {
-    const booking = await bookingService.updateBooking(req.params.id, req.body);
+    const bookingId = parsePositiveIntId(req.params.id, 'booking ID');
+    const booking = await bookingService.updateBooking(bookingId, req.body);
 
     res.json({
       success: true,
@@ -121,7 +130,8 @@ const updateBooking = async (req, res, next) => {
  */
 const updateBookingStatus = async (req, res, next) => {
   try {
-    const booking = await bookingService.updateBookingStatus(req.params.id, req.body.status);
+    const bookingId = parsePositiveIntId(req.params.id, 'booking ID');
+    const booking = await bookingService.updateBookingStatus(bookingId, req.body.status);
 
     res.json({
       success: true,

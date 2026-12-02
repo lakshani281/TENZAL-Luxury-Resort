@@ -2,7 +2,10 @@ require('dotenv').config();
 
 const express = require('express');
 const cors = require('cors');
+const helmet = require('helmet');
 const db = require('./config/db');
+const { buildCorsOptions } = require('./config/corsConfig');
+const { helmetOptions } = require('./config/helmetConfig');
 const { registerGracefulShutdown } = require('./config/gracefulShutdown');
 const { errorHandler } = require('./middleware/errorHandler');
 const roomRoutes = require('./routes/roomRoutes');
@@ -14,21 +17,18 @@ const foodRoutes = require('./src/routes/food.routes');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+const corsOptions = buildCorsOptions();
 
 // --------------- Middleware ---------------
 
-// CORS - allow Vite dev server
-app.use(
-  cors({
-    origin: 'http://localhost:5173',
-    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization'],
-  })
-);
+app.disable('x-powered-by');
+app.use(helmet(helmetOptions));
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
 
-// Body parsers
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+// Body parsers with explicit payload size limits
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
 // --------------- Routes ---------------
 

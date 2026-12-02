@@ -156,6 +156,8 @@ async function run() {
       env: {
         PATH: process.env.PATH,
         NODE_ENV: 'production',
+        JWT_SECRET: 'test-production-jwt-secret-1234567890',
+        CORS_ORIGIN: 'https://admin.tenzal.com',
         DB_HOST: '127.0.0.1',
         DB_PORT: '1',
         DB_USER: 'postgres',
