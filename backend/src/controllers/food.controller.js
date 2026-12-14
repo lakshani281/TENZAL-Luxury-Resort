@@ -320,12 +320,36 @@ async function createOrder(req, res) {
       validatedSpecialNote = trimmedNote.length > 0 ? trimmedNote : null;
     }
 
-    // 4. Derive customer identity exclusively from verified JWT identity
+    // 4. Derive customer identity exclusively from verified JWT identity (canonical INTEGER user ID)
     // Strictly NEVER trust customer_id from request body or headers
+    const rawUserId =
+      req.user && req.user.id !== undefined && req.user.id !== null
+        ? req.user.id
+        : req.user?.user_id;
     const validatedCustomerId =
-      req.user && (req.user.id !== undefined && req.user.id !== null)
-        ? String(req.user.id)
-        : (req.user && req.user.user_id ? String(req.user.user_id) : null);
+      rawUserId !== undefined && rawUserId !== null && /^[1-9]\d*$/.test(String(rawUserId).trim())
+        ? Number(String(rawUserId).trim())
+        : null;
+
+    // 4b. Resolve authoritative room_id from rooms table for orders.room_id FK
+    const strippedRoomNumber = trimmedRoomNumber.replace(/^room\s+/i, '').trim();
+    const roomLookupRes = await db.query(
+      `SELECT id, room_number, name, status
+       FROM rooms
+       WHERE LOWER(TRIM(room_number)) = LOWER($1)
+          OR LOWER(TRIM(room_number)) = LOWER($2)
+       LIMIT 1`,
+      [trimmedRoomNumber, strippedRoomNumber]
+    );
+    const resolvedRoom = roomLookupRes.rows && roomLookupRes.rows[0] ? roomLookupRes.rows[0] : null;
+    if (!resolvedRoom && !db.isMemoryMode()) {
+      return res.status(400).json({
+        status: 'error',
+        success: false,
+        message: `Delivery room "${trimmedRoomNumber}" was not found in resort room records.`,
+      });
+    }
+    const resolvedRoomId = resolvedRoom ? resolvedRoom.id : null;
 
     // 5. Validate items array
     if (!Array.isArray(items) || items.length === 0) {
@@ -485,6 +509,7 @@ async function createOrder(req, res) {
     const orderCode = Order.generateCode();
     const createdOrder = await Order.create({
       orderCode,
+      roomId: resolvedRoomId,
       roomNumber: trimmedRoomNumber,
       roomName: approvedCanonicalRoomName,
       customerId: validatedCustomerId,
@@ -834,8 +859,9 @@ async function updateOrderStatus(req, res) {
       validatedReason = trimmedReason.length > 0 ? trimmedReason : null;
     }
 
-    // 5. Secure identity extraction: strictly String(authenticatedUserId) from verified JWT
-    const changedByUserId = String(authenticatedUserId);
+    // 5. Secure identity extraction: strictly integer user ID from verified JWT for users(id) FK
+    const parsedChangedBy = Number(String(authenticatedUserId).trim());
+    const changedByUserId = Number.isSafeInteger(parsedChangedBy) && parsedChangedBy > 0 ? parsedChangedBy : null;
 
     // 6. Execute atomic state machine transition
     const transitionResult = await Order.transitionStatus({
@@ -931,8 +957,9 @@ async function getMyOrders(req, res) {
       });
     }
 
-    // Strictly derive customerId from verified JWT (never trust query or body)
-    const customerId = String(authenticatedUserId);
+    // Strictly derive integer customerId from verified JWT (never trust query or body)
+    const parsedCustomerId = Number(String(authenticatedUserId).trim());
+    const customerId = Number.isSafeInteger(parsedCustomerId) && parsedCustomerId > 0 ? parsedCustomerId : null;
 
     // 2. Parse & Validate Pagination
     const rawPage = req.query.page;

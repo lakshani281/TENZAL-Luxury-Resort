@@ -3,7 +3,7 @@
  * TENZAL Luxury Resort - User Management Module | Student ID: 22CIS0274
  */
 
-const { isPlainObject } = require('./commonValidator');
+const { isPlainObject, isSafeHttpUrl, isValidDateString } = require('./commonValidator');
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_REGEX = /^[\d\s+\-().]{6,25}$/;
@@ -44,9 +44,9 @@ function validateUpdateProfile(data) {
     }
   }
 
-  if (avatar_url !== undefined && avatar_url !== null) {
-    if (typeof avatar_url !== 'string' || avatar_url.length > 500) {
-      errors.push('Avatar URL must be a string under 500 characters.');
+  if (avatar_url !== undefined && avatar_url !== null && avatar_url !== '') {
+    if (typeof avatar_url !== 'string' || !isSafeHttpUrl(avatar_url, { maxLength: 500 })) {
+      errors.push('Avatar URL must be a valid http:// or https:// URL under 500 characters.');
     }
   }
 
@@ -54,10 +54,9 @@ function validateUpdateProfile(data) {
     if (typeof date_of_birth !== 'string') {
       errors.push('Date of birth must be a date string (YYYY-MM-DD).');
     } else if (date_of_birth.trim() !== '') {
-      const dob = new Date(date_of_birth);
-      if (isNaN(dob.getTime())) {
+      if (!isValidDateString(date_of_birth)) {
         errors.push('Date of birth must be a valid date (YYYY-MM-DD).');
-      } else if (dob > new Date()) {
+      } else if (new Date(date_of_birth) > new Date()) {
         errors.push('Date of birth cannot be in the future.');
       }
     }
@@ -87,6 +86,13 @@ function validateCreateUser(data) {
 
   if (!password || typeof password !== 'string' || password.length < 8 || password.length > 128) {
     errors.push('Password must be between 8 and 128 characters long.');
+  } else {
+    if (!/[A-Z]/.test(password)) {
+      errors.push('Password must contain at least one uppercase letter.');
+    }
+    if (!/[0-9]/.test(password)) {
+      errors.push('Password must contain at least one numeric digit.');
+    }
   }
 
   if (role !== undefined) {

@@ -14,7 +14,8 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { checkRoomAvailability, createBooking } from '../services/bookingApi';
-import { getAuthToken, isTokenExpired } from '../services/authStorage';
+import { getAuthToken, isTokenExpired, isSessionInvalidationError } from '../services/authStorage';
+import { useAuth } from '../context/AuthContext';
 
 function toLocalISODate(date) {
   const y = date.getFullYear();
@@ -53,11 +54,13 @@ function calculateNights(checkInStr, checkOutStr) {
 
 export default function RoomBookingScreen({
   room,
-  authUser = null,
+  authUser: authUserProp = null,
   onBack,
   onBookingConfirmed,
   onRequireLogin,
 }) {
+  const auth = useAuth();
+  const authUser = auth?.user || authUserProp;
   const todayISO = toLocalISODate(new Date());
   const tomorrowISO = addDaysISO(todayISO, 1);
 
@@ -177,8 +180,9 @@ export default function RoomBookingScreen({
       return;
     }
 
-    const token = await getAuthToken();
+    const token = auth?.token || (await getAuthToken());
     if (!token || isTokenExpired(token)) {
+      await auth?.handleUnauthorized?.('Your session expired. Please sign in to complete your booking.');
       onRequireLogin?.();
       return;
     }
@@ -201,7 +205,15 @@ export default function RoomBookingScreen({
       );
       onBookingConfirmed?.(booking);
     } catch (err) {
-      if (err?.status === 401) {
+      if (isSessionInvalidationError(err)) {
+        const isDeactivated =
+          err?.status === 403 &&
+          (err?.code === 'ACCOUNT_DEACTIVATED' || err?.data?.code === 'ACCOUNT_DEACTIVATED');
+        await auth?.handleUnauthorized?.(
+          isDeactivated
+            ? 'Your account has been deactivated. Please contact resort management.'
+            : 'Your session expired or was revoked. Please sign in again.'
+        );
         onRequireLogin?.();
         return;
       }

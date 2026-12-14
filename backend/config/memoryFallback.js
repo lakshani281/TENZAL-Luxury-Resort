@@ -64,9 +64,10 @@ const memoryStore = {
       id: 1,
       reference: 'TZ-1045',
       room_id: 1,
+      user_id: 7,
       guest_name: 'Oliver James',
       guest_email: 'oliver@example.com',
-      guest_phone: '077 456 2210',
+      guest_phone: '+44 7700 900123',
       guest_count: 1,
       check_in: '2026-06-21',
       check_out: '2026-06-23',
@@ -80,9 +81,10 @@ const memoryStore = {
       id: 2,
       reference: 'TZ-1046',
       room_id: 3,
+      user_id: 6,
       guest_name: 'Sofia Chen',
-      guest_email: 'sofia@example.com',
-      guest_phone: '077 456 2210',
+      guest_email: 'sofia@email.com',
+      guest_phone: '+82 10 2456 7890',
       guest_count: 1,
       check_in: '2026-06-23',
       check_out: '2026-06-26',
@@ -96,9 +98,10 @@ const memoryStore = {
       id: 3,
       reference: 'TZ-1047',
       room_id: 1,
+      user_id: 5,
       guest_name: 'Nimal Perera',
-      guest_email: 'nimal@example.com',
-      guest_phone: '077 456 2210',
+      guest_email: 'nimal@email.com',
+      guest_phone: '+94 77 555 9812',
       guest_count: 1,
       check_in: '2026-06-24',
       check_out: '2026-06-25',
@@ -112,9 +115,10 @@ const memoryStore = {
       id: 4,
       reference: 'TZ-1048',
       room_id: 2,
+      user_id: 4,
       guest_name: 'Amelia Hart',
       guest_email: 'amelia@example.com',
-      guest_phone: '077 456 2210',
+      guest_phone: '+44 7911 123456',
       guest_count: 2,
       check_in: '2026-06-24',
       check_out: '2026-06-27',
@@ -139,10 +143,11 @@ const memoryStore = {
       id: 1,
       name: 'Nadeesha Perera',
       email: 'admin@tenzal.com',
-      // Bcrypt hash for: Password123!
-      password_hash: '$2b$10$fEa0FweYUaZP4NCXK89Ot.bz548suyjJAG9nmC094rbEOrm4jW.fC',
+      password_hash: '$2b$10$2co0duJDRAnJdQuq8OyT8eOQ4L6ivNmA2Yy0aeZzF9jC4t46O7n3.',
       role_id: 1,
       is_active: true,
+      token_version: 0,
+      password_changed_at: null,
       last_login_at: new Date('2026-06-24T09:00:00Z'),
       created_at: new Date('2024-01-10T09:00:00Z'),
       updated_at: new Date('2024-01-10T09:00:00Z'),
@@ -151,9 +156,11 @@ const memoryStore = {
       id: 2,
       name: 'Kasun Silva',
       email: 'kasun@tenzal.com',
-      password_hash: '$2b$10$fEa0FweYUaZP4NCXK89Ot.bz548suyjJAG9nmC094rbEOrm4jW.fC',
+      password_hash: '$2b$10$TlUWEPCy9jjoEijrZ9ptJOi.5ju0zDEljAxods0EqCIDWs9s.bXWK',
       role_id: 2,
       is_active: true,
+      token_version: 0,
+      password_changed_at: null,
       last_login_at: new Date('2026-06-24T08:14:00Z'),
       created_at: new Date('2024-03-15T10:30:00Z'),
       updated_at: new Date('2024-03-15T10:30:00Z'),
@@ -162,9 +169,11 @@ const memoryStore = {
       id: 3,
       name: 'M. Fernando',
       email: 'mfernando@tenzal.com',
-      password_hash: '$2b$10$fEa0FweYUaZP4NCXK89Ot.bz548suyjJAG9nmC094rbEOrm4jW.fC',
+      password_hash: '$2b$10$w0OpaYPKdb.9YpV3/Mnf6uJsGjLjilO.sJ3aeX4Wq/gzbkylm5FXi',
       role_id: 2,
       is_active: false,
+      token_version: 0,
+      password_changed_at: null,
       last_login_at: new Date('2026-06-21T16:45:00Z'),
       created_at: new Date('2024-04-01T11:00:00Z'),
       updated_at: new Date('2024-04-01T11:00:00Z'),
@@ -173,9 +182,11 @@ const memoryStore = {
       id: 4,
       name: 'Amelia Hart',
       email: 'amelia@example.com',
-      password_hash: '$2b$10$fEa0FweYUaZP4NCXK89Ot.bz548suyjJAG9nmC094rbEOrm4jW.fC',
+      password_hash: '$2b$10$kIgcbhkU10qclJvyzz3yM.TtHOjPFEVgJ/2Ast/Ml0ZEpOymEPljm',
       role_id: 3,
       is_active: true,
+      token_version: 0,
+      password_changed_at: null,
       last_login_at: new Date('2026-06-24T07:30:00Z'),
       created_at: new Date('2024-05-12T14:20:00Z'),
       updated_at: new Date('2024-05-12T14:20:00Z'),
@@ -186,9 +197,11 @@ const memoryStore = {
       id: 5,
       name: 'Nimal Perera',
       email: 'nimal@email.com',
-      password_hash: '$2b$10$fEa0FweYUaZP4NCXK89Ot.bz548suyjJAG9nmC094rbEOrm4jW.fC',
+      password_hash: '$2b$10$dwpNte77jd7iZaWxb8mVUORGvYbI1MtA1YcOkpDL4jZYKnAYPf6RO',
       role_id: 3,
       is_active: true,
+      token_version: 0,
+      password_changed_at: null,
       last_login_at: new Date('2026-06-23T18:00:00Z'),
       created_at: new Date('2024-06-02T08:15:00Z'),
       updated_at: new Date('2024-06-02T08:15:00Z'),
@@ -199,14 +212,31 @@ const memoryStore = {
       id: 6,
       name: 'Sofia Chen',
       email: 'sofia@email.com',
-      password_hash: '$2b$10$fEa0FweYUaZP4NCXK89Ot.bz548suyjJAG9nmC094rbEOrm4jW.fC',
+      password_hash: '$2b$10$86GXf7PaMJHjejLcZy8fv./9pGHvYh1XB0WrWGyJ8PGK312vqJ/A2',
       role_id: 3,
       is_active: true,
+      token_version: 0,
+      password_changed_at: null,
       last_login_at: new Date('2026-06-24T09:10:00Z'),
       created_at: new Date('2024-06-18T12:45:00Z'),
       updated_at: new Date('2024-06-18T12:45:00Z'),
       bookings_count: 1,
       orders_count: 2,
+    },
+    {
+      id: 7,
+      name: 'Oliver James',
+      email: 'oliver@example.com',
+      password_hash: '$2b$10$l0bUvttFUAtqphr3ykHzCOMg.NPqv98I3UnpGyLCGyqbz1tqru6Ae',
+      role_id: 3,
+      is_active: true,
+      token_version: 0,
+      password_changed_at: null,
+      last_login_at: new Date('2026-06-21T11:00:00Z'),
+      created_at: new Date('2024-06-20T10:00:00Z'),
+      updated_at: new Date('2024-06-20T10:00:00Z'),
+      bookings_count: 1,
+      orders_count: 0,
     },
   ],
   user_profiles: [
@@ -216,6 +246,7 @@ const memoryStore = {
     { id: 4, user_id: 4, phone: '+44 7911 123456', country: 'United Kingdom', address: '14 Kensington Crescent, London', avatar_url: null, date_of_birth: '1995-02-14' },
     { id: 5, user_id: 5, phone: '+94 77 555 9812', country: 'Sri Lanka', address: 'Flower Road, Colombo 07', avatar_url: null, date_of_birth: '1985-07-30' },
     { id: 6, user_id: 6, phone: '+82 10 2456 7890', country: 'South Korea', address: 'Gangnam-gu, Seoul', avatar_url: null, date_of_birth: '1993-12-01' },
+    { id: 7, user_id: 7, phone: '+44 7700 900123', country: 'United Kingdom', address: '28 Richmond Hill, Surrey', avatar_url: null, date_of_birth: '1991-08-19' },
   ],
   about_content: [
     {
@@ -228,8 +259,9 @@ const memoryStore = {
       updated_at: new Date('2026-06-24T10:00:00Z'),
     },
   ],
-  nextUserId: 7,
-  nextProfileId: 7,
+  nextUserId: 8,
+  nextProfileId: 8,
+  bookingRefSeq: 1048,
 };
 
 // Check if PostgreSQL is available
@@ -266,6 +298,15 @@ function executeMemoryQuery(text, params = []) {
   if (/SELECT \* FROM rooms WHERE id = \$1 FOR UPDATE/i.test(normalized)) {
     const id = parseInt(params[0], 10);
     const room = memoryStore.rooms.find((r) => r.id === id);
+    return { rows: room ? [room] : [] };
+  }
+
+  // 1c. Lookup room by room_number (used by Food Ordering orders.room_id resolution)
+  if (/SELECT id, room_number, name, status FROM rooms WHERE/i.test(normalized)) {
+    const candidates = params.map((p) => String(p || '').trim().toLowerCase());
+    const room = memoryStore.rooms.find((r) =>
+      candidates.includes(String(r.room_number).trim().toLowerCase())
+    );
     return { rows: room ? [room] : [] };
   }
 
@@ -402,7 +443,7 @@ function executeMemoryQuery(text, params = []) {
   }
 
   // 11. Overlap check query (matches both with and without extra columns / exclusions)
-  if (/FROM bookings WHERE room_id = \$1 AND status NOT IN \('cancelled'\) AND check_in < \$3 AND check_out > \$2/i.test(normalized)) {
+  if (/FROM bookings WHERE room_id = \$1(?:\s+AND id != \$4)? AND status NOT IN \('cancelled'\) AND check_in < \$3 AND check_out > \$2/i.test(normalized)) {
     const [roomId, checkIn, checkOut, excludeId] = params;
     const conflicts = memoryStore.bookings.filter((b) => {
       if (b.room_id !== parseInt(roomId, 10)) return false;
@@ -413,11 +454,23 @@ function executeMemoryQuery(text, params = []) {
     return { rows: conflicts.map((c) => ({ id: c.id, reference: c.reference, check_in: c.check_in, check_out: c.check_out })) };
   }
 
-  // 12. Booking reference generation
+  // 12. Booking reference sequence & legacy fallback
+  if (/SELECT nextval\('booking_reference_seq'\)/i.test(normalized)) {
+    memoryStore.bookingRefSeq = (memoryStore.bookingRefSeq || 1048) + 1;
+    return { rows: [{ next_ref: String(memoryStore.bookingRefSeq) }] };
+  }
+
   if (/SELECT reference FROM bookings ORDER BY id DESC LIMIT 1/i.test(normalized)) {
     if (memoryStore.bookings.length === 0) return { rows: [] };
     const sorted = [...memoryStore.bookings].sort((a, b) => b.id - a.id);
     return { rows: [{ reference: sorted[0].reference }] };
+  }
+
+  // 12b. Single booking lock query: SELECT * FROM bookings WHERE id = $1 [FOR UPDATE]
+  if (/SELECT \* FROM bookings WHERE id = \$1(?:\s+FOR UPDATE)?$/i.test(normalized)) {
+    const id = parseInt(params[0], 10);
+    const b = memoryStore.bookings.find((item) => item.id === id);
+    return { rows: b ? [{ ...b }] : [] };
   }
 
   // 13. Single booking by ID
@@ -502,11 +555,19 @@ function executeMemoryQuery(text, params = []) {
 
   // 15. INSERT INTO bookings
   if (/INSERT INTO bookings/i.test(normalized)) {
-    const [reference, room_id, guest_name, guest_email, guest_phone, guest_count, check_in, check_out, total_amount, status, notes] = params;
+    const hasUserId = /INSERT INTO bookings\s*\([^)]*\buser_id\b/i.test(normalized);
+    let reference, room_id, user_id, guest_name, guest_email, guest_phone, guest_count, check_in, check_out, total_amount, status, notes;
+    if (hasUserId) {
+      [reference, room_id, user_id, guest_name, guest_email, guest_phone, guest_count, check_in, check_out, total_amount, status, notes] = params;
+    } else {
+      [reference, room_id, guest_name, guest_email, guest_phone, guest_count, check_in, check_out, total_amount, status, notes] = params;
+      user_id = null;
+    }
     const newBooking = {
       id: memoryStore.nextBookingId++,
       reference,
       room_id: parseInt(room_id, 10),
+      user_id: user_id !== undefined && user_id !== null ? parseInt(user_id, 10) : null,
       guest_name,
       guest_email: guest_email || null,
       guest_phone: guest_phone || null,
@@ -606,10 +667,29 @@ function executeMemoryQuery(text, params = []) {
     return { rows: [...memoryStore.roles] };
   }
 
-  // Find user by email
+  // Active admins lock query (transactional last-admin protection)
+  if (/SELECT u\.id FROM users u JOIN roles r ON u\.role_id = r\.id WHERE LOWER\(r\.name\) = 'admin' AND u\.is_active = TRUE/i.test(normalized)) {
+    const activeAdmins = memoryStore.users
+      .filter((u) => u.role_id === 1 && u.is_active)
+      .sort((a, b) => a.id - b.id)
+      .map((u) => ({ id: u.id }));
+    return { rows: activeAdmins };
+  }
+
+  // User profile lookup by user_id
+  if (/FROM user_profiles WHERE user_id = \$1/i.test(normalized)) {
+    const uid = parseInt(params[0], 10);
+    const prof = memoryStore.user_profiles.find((p) => p.user_id === uid);
+    return { rows: prof ? [{ ...prof }] : [] };
+  }
+
+  // Find user by email (supports optional AND id != $2 for duplicate checks)
   if (/FROM users(?:\s+u)?.*WHERE.*(?:email|LOWER\((?:u\.)?email\))/i.test(normalized)) {
     const emailToFind = (params[0] || '').toLowerCase().trim();
-    const user = memoryStore.users.find((u) => u.email.toLowerCase() === emailToFind);
+    const excludeId = normalized.includes('id != $2') ? parseInt(params[1], 10) : null;
+    const user = memoryStore.users.find(
+      (u) => u.email.toLowerCase() === emailToFind && (excludeId === null || u.id !== excludeId)
+    );
     if (!user) return { rows: [] };
     const role = memoryStore.roles.find((r) => r.id === user.role_id);
     const profile = memoryStore.user_profiles.find((p) => p.user_id === user.id) || {};
@@ -617,6 +697,8 @@ function executeMemoryQuery(text, params = []) {
       rows: [
         {
           ...user,
+          token_version: user.token_version ?? 0,
+          password_changed_at: user.password_changed_at ?? null,
           role_name: role ? role.name : 'guest',
           role: role ? role.name : 'guest',
           phone: profile.phone || '',
@@ -640,6 +722,8 @@ function executeMemoryQuery(text, params = []) {
       rows: [
         {
           ...user,
+          token_version: user.token_version ?? 0,
+          password_changed_at: user.password_changed_at ?? null,
           role_name: role ? role.name : 'guest',
           role: role ? role.name : 'guest',
           phone: profile.phone || '',
@@ -669,6 +753,8 @@ function executeMemoryQuery(text, params = []) {
       password_hash,
       role_id: parseInt(role_id, 10),
       is_active: is_active !== undefined ? Boolean(is_active) : true,
+      token_version: 0,
+      password_changed_at: null,
       last_login_at: null,
       created_at: new Date(),
       updated_at: new Date(),
@@ -715,7 +801,7 @@ function executeMemoryQuery(text, params = []) {
     return { rows: [prof] };
   }
 
-  // Update user profile
+  // Update user profile (dynamically maps col = $N bindings)
   if (/UPDATE user_profiles/i.test(normalized)) {
     const uid = parseInt(params[params.length - 1], 10);
     let prof = memoryStore.user_profiles.find((p) => p.user_id === uid);
@@ -733,10 +819,12 @@ function executeMemoryQuery(text, params = []) {
       };
       memoryStore.user_profiles.push(prof);
     }
-    // Update fields from params
-    if (params.length >= 1) prof.phone = params[0];
-    if (params.length >= 2) prof.country = params[1];
-    if (params.length >= 3) prof.address = params[2];
+    for (const col of ['phone', 'country', 'address', 'avatar_url', 'date_of_birth']) {
+      const m = normalized.match(new RegExp(`${col}\\s*=\\s*\\$(\\d+)`, 'i'));
+      if (m) {
+        prof[col] = params[parseInt(m[1], 10) - 1];
+      }
+    }
     prof.updated_at = new Date();
     return { rows: [prof] };
   }
@@ -749,31 +837,61 @@ function executeMemoryQuery(text, params = []) {
     return { rows: user ? [user] : [] };
   }
 
-  // Update user password
+  // Update user password (with token_version bump & password_changed_at)
   if (/UPDATE users SET password_hash/i.test(normalized)) {
     const [password_hash, id] = params;
     const user = memoryStore.users.find((u) => u.id === parseInt(id, 10));
     if (user) {
       user.password_hash = password_hash;
+      if (/token_version/i.test(normalized)) {
+        user.token_version = (user.token_version ?? 0) + 1;
+      }
+      if (/password_changed_at/i.test(normalized)) {
+        user.password_changed_at = new Date();
+      }
       user.updated_at = new Date();
     }
     return { rows: user ? [user] : [] };
   }
 
-  // Update user general fields (name, role_id, is_active)
+  // Conditional atomic token revocation (used by POST /api/auth/logout)
+  if (/UPDATE users SET token_version = COALESCE\(token_version,\s*0\) \+ 1.+WHERE id = \$1 AND is_active = TRUE/i.test(normalized)) {
+    const id = parseInt(params[0], 10);
+    const hasVersionCheck = /COALESCE\(token_version,\s*0\)\s*=\s*\$2/i.test(normalized);
+    const expectedVersion = hasVersionCheck ? Number(params[1]) : null;
+    const user = memoryStore.users.find((u) => u.id === id);
+    if (!user || !user.is_active) {
+      return { rows: [] };
+    }
+    if (hasVersionCheck && (user.token_version ?? 0) !== expectedVersion) {
+      return { rows: [] };
+    }
+    user.token_version = (user.token_version ?? 0) + 1;
+    user.updated_at = new Date();
+    return { rows: [{ id: user.id, token_version: user.token_version }] };
+  }
+
+  // Update user general fields (dynamically maps name, email, role_id, is_active, token_version)
   if (/UPDATE users SET/i.test(normalized)) {
     const id = parseInt(params[params.length - 1], 10);
     const user = memoryStore.users.find((u) => u.id === id);
     if (user) {
-      if (normalized.includes('role_id = $1')) {
-        user.role_id = parseInt(params[0], 10);
+      const nameMatch = normalized.match(/\bname\s*=\s*\$(\d+)/i);
+      if (nameMatch) user.name = params[parseInt(nameMatch[1], 10) - 1];
+
+      const emailMatch = normalized.match(/\bemail\s*=\s*\$(\d+)/i);
+      if (emailMatch) user.email = params[parseInt(emailMatch[1], 10) - 1];
+
+      const roleMatch = normalized.match(/\brole_id\s*=\s*\$(\d+)/i);
+      if (roleMatch) user.role_id = parseInt(params[parseInt(roleMatch[1], 10) - 1], 10);
+
+      const activeMatch = normalized.match(/\bis_active\s*=\s*\$(\d+)/i);
+      if (activeMatch) user.is_active = Boolean(params[parseInt(activeMatch[1], 10) - 1]);
+
+      if (/token_version\s*=\s*COALESCE\(token_version,\s*0\)\s*\+\s*1/i.test(normalized)) {
+        user.token_version = (user.token_version ?? 0) + 1;
       }
-      if (normalized.includes('is_active = $1')) {
-        user.is_active = Boolean(params[0]);
-      }
-      if (normalized.includes('name = $1')) {
-        user.name = params[0];
-      }
+
       user.updated_at = new Date();
       const role = memoryStore.roles.find((r) => r.id === user.role_id);
       return {
@@ -805,6 +923,7 @@ function executeMemoryQuery(text, params = []) {
     let result = memoryStore.users.map((u) => {
       const role = memoryStore.roles.find((r) => r.id === u.role_id);
       const profile = memoryStore.user_profiles.find((p) => p.user_id === u.id) || {};
+      const liveBookingsCount = memoryStore.bookings.filter((b) => b.user_id === u.id).length;
       return {
         ...u,
         role_name: role ? role.name : 'guest',
@@ -814,8 +933,8 @@ function executeMemoryQuery(text, params = []) {
         address: profile.address || '',
         avatar_url: profile.avatar_url || null,
         date_of_birth: profile.date_of_birth || null,
-        bookings_count: u.bookings_count || (u.role_id === 3 ? 1 : 0),
-        orders_count: u.orders_count || (u.role_id === 3 ? 1 : 0),
+        bookings_count: u.bookings_count !== undefined ? u.bookings_count : liveBookingsCount,
+        orders_count: u.orders_count !== undefined ? u.orders_count : 0,
       };
     });
 
@@ -851,6 +970,22 @@ function executeMemoryQuery(text, params = []) {
   }
 
   // About Content
+  if (/INSERT INTO about_content/i.test(normalized)) {
+    const [title, intro, content, status, updated_by] = params;
+    const created = {
+      id: (memoryStore.about_content.reduce((max, a) => Math.max(max, a.id || 0), 0) || 0) + 1,
+      title,
+      intro,
+      content,
+      status: status || 'draft',
+      updated_by: updated_by || null,
+      created_at: new Date(),
+      updated_at: new Date(),
+    };
+    memoryStore.about_content.push(created);
+    return { rows: [created] };
+  }
+
   if (/FROM about_content/i.test(normalized)) {
     if (/status\s*=\s*'published'/i.test(normalized)) {
       return {

@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 
+import { AuthProvider, useAuth } from './context/AuthContext';
 import HomeScreen from './screens/HomeScreen';
 import RoomsScreen from './screens/RoomsScreen';
 import RoomDetailsScreen from './screens/RoomDetailsScreen';
@@ -23,51 +24,24 @@ import CreateAccountScreen from './screens/CreateAccountScreen';
 import PlanSavedScreen from './screens/PlanSavedScreen';
 import SavedPlansScreen from './screens/SavedPlansScreen';
 
-import {
-  getAuthToken,
-  getAuthUser,
-  clearAuthSession,
-  isTokenExpired,
-  login as loginGuest,
-  register as registerGuest,
-  logout as logoutGuest,
-} from './services/authStorage';
-
 const MAIN_TABS = new Set(['Home', 'Rooms', 'Explore', 'Plan', 'Profile']);
 
-export default function App() {
+function AppContent() {
+  const {
+    user: authUser,
+    isAuthenticated: isLoggedIn,
+    authNotice,
+    clearAuthNotice,
+    login: loginGuest,
+    register: registerGuest,
+    logout: logoutGuest,
+  } = useAuth();
+
   const [currentScreen, setCurrentScreen] = useState('Home');
   const [selectedDestination, setSelectedDestination] = useState(null);
   const [selectedRoom, setSelectedRoom] = useState(null);
   const [confirmedBooking, setConfirmedBooking] = useState(null);
-  const [authUser, setAuthUser] = useState(null);
-  const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [authReturnScreen, setAuthReturnScreen] = useState('Profile');
-
-  // Restore authenticated session on startup if a valid, non-expired token exists
-  useEffect(() => {
-    let mounted = true;
-    async function restoreSession() {
-      try {
-        const token = await getAuthToken();
-        const user = await getAuthUser();
-        if (token && !isTokenExpired(token)) {
-          if (mounted) {
-            setAuthUser(user);
-            setIsLoggedIn(true);
-          }
-        } else if (token) {
-          await clearAuthSession();
-        }
-      } catch {
-        // Ignore storage read failures on startup
-      }
-    }
-    restoreSession();
-    return () => {
-      mounted = false;
-    };
-  }, []);
 
   const navigateTo = (screenName) => {
     if (screenName !== 'DestinationDetails') {
@@ -88,28 +62,24 @@ export default function App() {
   };
 
   const handleSignIn = async ({ email, password }) => {
-    const result = await loginGuest({ email, password });
-    setAuthUser(result.user);
-    setIsLoggedIn(true);
+    await loginGuest({ email, password });
+    clearAuthNotice();
     navigateTo(authReturnScreen === 'Summary' ? 'PlanSaved' : authReturnScreen || 'Profile');
   };
 
   const handleSignUp = async ({ fullName, email, phoneNumber, password }) => {
-    const result = await registerGuest({
+    await registerGuest({
       name: fullName,
       email,
       phone: phoneNumber,
       password,
     });
-    setAuthUser(result.user);
-    setIsLoggedIn(true);
+    clearAuthNotice();
     navigateTo(authReturnScreen === 'Summary' ? 'PlanSaved' : authReturnScreen || 'Profile');
   };
 
   const handleSignOut = async () => {
     await logoutGuest();
-    setAuthUser(null);
-    setIsLoggedIn(false);
     navigateTo('Profile');
   };
 
@@ -243,7 +213,11 @@ export default function App() {
       return (
         <LoginScreen
           navigation={navigationProp}
-          onBack={() => navigateTo(authReturnScreen || 'Home')}
+          apiError={authNotice}
+          onBack={() => {
+            clearAuthNotice();
+            navigateTo(authReturnScreen || 'Home');
+          }}
           onSignIn={handleSignIn}
           onForgotPassword={() => {}}
           onCreateAccount={() => navigateTo('CreateAccount')}
@@ -390,6 +364,14 @@ export default function App() {
       <StatusBar style="dark" />
       {renderScreen()}
     </View>
+  );
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <AppContent />
+    </AuthProvider>
   );
 }
 

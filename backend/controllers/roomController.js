@@ -1,5 +1,5 @@
 const roomService = require('../services/roomService');
-const { parsePositiveIntId } = require('../validators/commonValidator');
+const { parsePositiveIntId, isValidDateString } = require('../validators/commonValidator');
 
 /**
  * GET /api/rooms
@@ -142,6 +142,20 @@ const checkRoomAvailability = async (req, res, next) => {
       return res.status(400).json({
         success: false,
         message: 'checkIn and checkOut query parameters are required.',
+      });
+    }
+
+    if (!isValidDateString(checkIn) || !isValidDateString(checkOut)) {
+      return res.status(400).json({
+        success: false,
+        message: 'checkIn and checkOut must be valid dates in YYYY-MM-DD format.',
+      });
+    }
+
+    if (new Date(checkOut) <= new Date(checkIn)) {
+      return res.status(400).json({
+        success: false,
+        message: 'checkOut must be after checkIn.',
       });
     }
 

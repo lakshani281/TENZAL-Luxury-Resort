@@ -22,7 +22,7 @@ function generateToken(payload) {
  * Remove sensitive credentials from user object
  */
 function sanitizeUser(user, profile = {}) {
-  const { password_hash, ...safeUser } = user;
+  const { password_hash, token_version, password_changed_at, ...safeUser } = user;
   return {
     ...safeUser,
     phone: profile.phone || user.phone || '',
@@ -67,7 +67,7 @@ async function register({ name, email, password, phone, country, address }) {
   const userRes = await db.query(
     `INSERT INTO users (name, email, password_hash, role_id, is_active, last_login_at, created_at, updated_at)
      VALUES ($1, $2, $3, $4, TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-     RETURNING id, name, email, role_id, is_active, created_at`,
+     RETURNING id, name, email, role_id, is_active, token_version, created_at`,
     [name.trim(), cleanEmail, passwordHash, roleId]
   );
 
@@ -80,12 +80,13 @@ async function register({ name, email, password, phone, country, address }) {
     [newUser.id, phone || null, country || 'Sri Lanka', address || null]
   );
 
-  // 6. Generate token
+  // 6. Generate token bound to user's current token_version
   const token = generateToken({
     id: newUser.id,
     email: newUser.email,
     role: roleName,
     role_id: roleId,
+    token_version: Number(newUser.token_version ?? 0),
   });
 
   return {
@@ -100,9 +101,9 @@ async function register({ name, email, password, phone, country, address }) {
 async function login({ email, password }) {
   const cleanEmail = email.trim().toLowerCase();
 
-  // Query user with joined role
+  // Query user with joined role and token_version
   const res = await db.query(
-    `SELECT u.id, u.name, u.email, u.password_hash, u.role_id, u.is_active, r.name AS role
+    `SELECT u.id, u.name, u.email, u.password_hash, u.role_id, u.is_active, u.token_version, r.name AS role
      FROM users u
      JOIN roles r ON u.role_id = r.id
      WHERE LOWER(u.email) = LOWER($1)`,
@@ -151,12 +152,13 @@ async function login({ email, password }) {
   );
   const profile = profileRes.rows && profileRes.rows[0] ? profileRes.rows[0] : {};
 
-  // Sign token
+  // Sign token bound to user's current token_version
   const token = generateToken({
     id: user.id,
     email: user.email,
     role: user.role,
     role_id: user.role_id,
+    token_version: Number(user.token_version ?? 0),
   });
 
   return {
@@ -217,13 +219,56 @@ async function changePassword(userId, { currentPassword, newPassword }) {
   // Hash new password
   const newHash = await bcrypt.hash(newPassword, 10);
 
-  // Update password in DB
+  // Update password, bump token_version, and record password_changed_at to revoke all prior JWTs
   await db.query(
-    'UPDATE users SET password_hash = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2',
+    `UPDATE users
+     SET password_hash = $1,
+         token_version = COALESCE(token_version, 0) + 1,
+         password_changed_at = CURRENT_TIMESTAMP,
+         updated_at = CURRENT_TIMESTAMP
+     WHERE id = $2`,
     [newHash, userId]
   );
 
-  return { success: true, message: 'Password updated successfully.' };
+  return { success: true, message: 'Password updated successfully. Please log in again with your new password.' };
+}
+
+/**
+ * Atomically invalidate active tokens for a user (e.g. on logout or security event).
+ * When expectedTokenVersion is supplied, increments token_version ONLY if it still
+ * matches the current DB token_version on an active account so already-revoked tokens
+ * or duplicate concurrent logout requests cannot invalidate newer active sessions.
+ */
+async function revokeUserTokens(userId, expectedTokenVersion = null) {
+  if (expectedTokenVersion !== null && expectedTokenVersion !== undefined) {
+    const parsedVersion = Number(expectedTokenVersion);
+    if (!Number.isInteger(parsedVersion) || parsedVersion < 0) {
+      return false;
+    }
+
+    const res = await db.query(
+      `UPDATE users
+       SET token_version = COALESCE(token_version, 0) + 1,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1
+         AND is_active = TRUE
+         AND COALESCE(token_version, 0) = $2
+       RETURNING id, token_version`,
+      [userId, parsedVersion]
+    );
+    return Boolean(res.rows && res.rows.length > 0);
+  }
+
+  const res = await db.query(
+    `UPDATE users
+     SET token_version = COALESCE(token_version, 0) + 1,
+         updated_at = CURRENT_TIMESTAMP
+     WHERE id = $1
+       AND is_active = TRUE
+     RETURNING id, token_version`,
+    [userId]
+  );
+  return Boolean(res.rows && res.rows.length > 0);
 }
 
 module.exports = {
@@ -231,6 +276,7 @@ module.exports = {
   login,
   getMe,
   changePassword,
+  revokeUserTokens,
   sanitizeUser,
   generateToken,
 };

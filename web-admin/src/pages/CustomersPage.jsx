@@ -4,18 +4,13 @@ import Modal from '../components/common/Modal';
 import { useToast } from '../components/common/Toast';
 import userApi from '../api/userApi';
 import {
-  Users,
-  Search,
-  Download,
-  Calendar,
-  Phone,
-  MapPin,
-  Mail,
   ChevronDown,
   Edit2,
   UserCheck,
   UserX,
-  Plus,
+  Download,
+  AlertCircle,
+  RefreshCw,
 } from 'lucide-react';
 
 export default function CustomersPage() {
@@ -24,6 +19,7 @@ export default function CustomersPage() {
 
   const [customers, setCustomers] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState('All');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -36,11 +32,14 @@ export default function CustomersPage() {
 
   const loadCustomers = async () => {
     setIsLoading(true);
+    setError(null);
     try {
       const data = await userApi.getAllUsers({ role: 'guest' });
-      setCustomers(data);
+      setCustomers(Array.isArray(data) ? data : []);
     } catch (err) {
-      addToast(err.message || 'Failed to load customer list.', 'error');
+      const msg = err.message || 'Failed to load customer list.';
+      setError(msg);
+      addToast(msg, 'error');
     } finally {
       setIsLoading(false);
     }
@@ -84,27 +83,39 @@ export default function CustomersPage() {
     }
   };
 
-  const handleExport = () => {
-    const csvContent =
-      'data:text/csv;charset=utf-8,' +
-      ['Customer,Email,Phone,Country,Status,Registered']
-        .concat(
-          filteredCustomers.map(
-            (c) =>
-              `"${c.name}","${c.email}","${c.phone || ''}","${c.country || ''}","${
-                c.is_active ? 'Active' : 'Inactive'
-              }","${new Date(c.created_at).toLocaleDateString()}"`
-          )
-        )
-        .join('\n');
+  const escapeCsvCell = (rawValue) => {
+    const str = rawValue === undefined || rawValue === null ? '' : String(rawValue);
+    const neutralized = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+    return `"${neutralized.replace(/"/g, '""')}"`;
+  };
 
-    const encodedUri = encodeURI(csvContent);
+  const handleExport = () => {
+    const headerRow = ['Customer', 'Email', 'Phone', 'Country', 'Status', 'Registered']
+      .map(escapeCsvCell)
+      .join(',');
+    const dataRows = filteredCustomers.map((c) =>
+      [
+        c.name,
+        c.email,
+        c.phone || '',
+        c.country || '',
+        c.is_active ? 'Active' : 'Inactive',
+        c.created_at ? new Date(c.created_at).toLocaleDateString() : '',
+      ]
+        .map(escapeCsvCell)
+        .join(',')
+    );
+    const csvBody = [headerRow, ...dataRows].join('\r\n');
+
+    const blob = new Blob([csvBody], { type: 'text/csv;charset=utf-8;' });
+    const objectUrl = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
+    link.setAttribute('href', objectUrl);
     link.setAttribute('download', 'tenzal_resort_customers.csv');
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(objectUrl);
     addToast('Customer list exported to CSV successfully.', 'success');
   };
 
@@ -136,14 +147,13 @@ export default function CustomersPage() {
   };
 
   const formatRegisteredDate = (c) => {
-    if (c.email === 'amelia@example.com') return '12 May 2024';
-    if (c.email === 'nimal@email.com') return '2 Jun 2024';
-    if (c.email === 'sofia@email.com') return '18 Jun 2024';
     if (c.created_at) {
       const d = new Date(c.created_at);
-      return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+      if (!Number.isNaN(d.getTime())) {
+        return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+      }
     }
-    return 'Recently';
+    return '—';
   };
 
   return (
@@ -194,20 +204,37 @@ export default function CustomersPage() {
             onClick={handleExport}
             className="flex items-center gap-2 px-4 py-2 bg-[#275965] hover:bg-[#1e4852] text-white text-xs font-medium rounded-xl shadow-xs transition-all cursor-pointer shrink-0"
           >
-            <Plus className="w-4 h-4" />
-            <span>+ Export List</span>
+            <Download className="w-4 h-4" />
+            <span>Export CSV</span>
           </button>
         </div>
       </div>
 
-      {/* Main Table Card (Pixel-match to Video Frame 060s) */}
+      {error && (
+        <div className="mb-6 bg-rose-50 border border-rose-200 text-rose-800 rounded-2xl p-4 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 text-sm">
+            <AlertCircle className="w-5 h-5 text-rose-500 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={loadCustomers}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Retry
+          </button>
+        </div>
+      )}
+
+      {/* Main Table Card */}
       <div className="bg-white rounded-3xl border border-gray-200/90 shadow-2xs overflow-hidden">
         <div className="p-6 border-b border-gray-100">
           <h3 className="font-serif text-lg font-bold text-gray-900">
             Customers Records
           </h3>
           <p className="text-xs text-gray-400 mt-0.5">
-            Prototype data — select any record to view or update
+            Select any registered guest to view profile details or manage account status
           </p>
         </div>
 
@@ -236,8 +263,8 @@ export default function CustomersPage() {
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {filteredCustomers.map((cust) => {
-                  const bookings = cust.bookings_count || 1;
-                  const orders = cust.orders_count || 2;
+                  const bookings = cust.bookings_count ?? 0;
+                  const orders = cust.orders_count ?? 0;
 
                   return (
                     <tr
@@ -375,18 +402,18 @@ export default function CustomersPage() {
               </div>
               <div className="col-span-2 p-3 bg-white border border-gray-100 rounded-xl">
                 <span className="text-gray-400 block mb-0.5">Address</span>
-                <span className="font-semibold text-gray-800">{selectedCustomer.address || 'Haputale / Colombo'}</span>
+                <span className="font-semibold text-gray-800">{selectedCustomer.address || 'Not provided'}</span>
               </div>
             </div>
 
             <div className="p-4 bg-teal-50/60 rounded-2xl border border-teal-100 text-xs text-teal-900 flex justify-between">
               <div>
                 <span className="text-gray-500 block">Total Room Bookings</span>
-                <span className="font-serif text-lg font-bold text-[#1e4852]">{selectedCustomer.bookings_count || 1}</span>
+                <span className="font-serif text-lg font-bold text-[#1e4852]">{selectedCustomer.bookings_count ?? 0}</span>
               </div>
               <div>
                 <span className="text-gray-500 block">Food Orders</span>
-                <span className="font-serif text-lg font-bold text-[#1e4852]">{selectedCustomer.orders_count || 2}</span>
+                <span className="font-serif text-lg font-bold text-[#1e4852]">{selectedCustomer.orders_count ?? 0}</span>
               </div>
               <div>
                 <span className="text-gray-500 block">VIP Status</span>

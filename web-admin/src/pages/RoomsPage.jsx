@@ -40,6 +40,7 @@ export default function RoomsPage() {
   const [checkIn, setCheckIn] = useState('');
   const [checkOut, setCheckOut] = useState('');
   const [availResult, setAvailResult] = useState(null);
+  const [availError, setAvailError] = useState(null);
   const [isCheckingAvail, setIsCheckingAvail] = useState(false);
 
   const fetchRooms = useCallback(async () => {
@@ -121,20 +122,29 @@ export default function RoomsPage() {
     setCheckIn('');
     setCheckOut('');
     setAvailResult(null);
+    setAvailError(null);
   };
 
   const handleCheckAvailability = async (e) => {
     e.preventDefault();
     if (!availRoom || !checkIn || !checkOut) return;
+    if (new Date(checkOut) <= new Date(checkIn)) {
+      setAvailError('Check-out date must be after check-in date.');
+      setAvailResult(null);
+      return;
+    }
     setIsCheckingAvail(true);
     setAvailResult(null);
+    setAvailError(null);
     try {
       const res = await api.get(`/rooms/${availRoom.id}/availability`, {
         params: { checkIn, checkOut },
       });
       setAvailResult(res.data?.data || res.data);
     } catch (err) {
-      toast.error(err.message || 'Availability check failed.');
+      const msg = err.message || 'Availability check failed.';
+      setAvailError(msg);
+      toast.error(msg);
     } finally {
       setIsCheckingAvail(false);
     }
@@ -356,17 +366,47 @@ export default function RoomsPage() {
             </div>
           </div>
 
+          {availError && (
+            <div className="p-3.5 rounded-2xl text-xs font-medium border bg-rose-50 text-rose-800 border-rose-200 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 text-rose-500" />
+              <span>{availError}</span>
+            </div>
+          )}
+
           {availResult && (
             <div
-              className={`p-3.5 rounded-2xl text-xs font-medium border ${
-                availResult.available
+              className={`p-3.5 rounded-2xl text-xs font-medium border space-y-1.5 ${
+                availResult.is_available === true
                   ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                   : 'bg-rose-50 text-rose-800 border-rose-200'
               }`}
             >
-              {availResult.available
-                ? 'Room is available for the selected dates.'
-                : 'Room is unavailable due to an overlapping reservation.'}
+              <p className="font-semibold">
+                {availResult.is_available === true
+                  ? 'Room is available for the selected dates.'
+                  : availResult.reason || 'Room is unavailable due to an overlapping reservation.'}
+              </p>
+              {availResult.is_available === true && availResult.price_per_night && (
+                <p className="text-[11px] opacity-85">
+                  Rate: ${availResult.price_per_night}/night · Capacity: {availResult.capacity} guests
+                </p>
+              )}
+              {availResult.is_available !== true &&
+                Array.isArray(availResult.conflicting_bookings) &&
+                availResult.conflicting_bookings.length > 0 && (
+                  <div className="text-[11px] opacity-90 pt-1">
+                    <p className="font-semibold">
+                      Conflicting dates ({availResult.conflicting_bookings.length}):
+                    </p>
+                    <ul className="list-disc list-inside mt-0.5 space-y-0.5">
+                      {availResult.conflicting_bookings.map((c, idx) => (
+                        <li key={`${c.check_in}-${c.check_out}-${idx}`}>
+                          {String(c.check_in).slice(0, 10)} → {String(c.check_out).slice(0, 10)}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
             </div>
           )}
 

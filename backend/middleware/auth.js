@@ -68,9 +68,10 @@ async function authenticate(req, res, next) {
       });
     }
 
-    // Verify user exists and account is active
+    // Verify user exists, is active, and token has not been revoked
     const userResult = await db.query(
-      `SELECT u.id, u.name, u.email, u.role_id, u.is_active, r.name AS role
+      `SELECT u.id, u.name, u.email, u.role_id, u.is_active,
+              u.token_version, u.password_changed_at, r.name AS role
        FROM users u
        JOIN roles r ON u.role_id = r.id
        WHERE u.id = $1`,
@@ -81,6 +82,7 @@ async function authenticate(req, res, next) {
       return res.status(401).json({
         success: false,
         message: 'User account no longer exists.',
+        code: 'TOKEN_INVALID',
       });
     }
 
@@ -94,6 +96,35 @@ async function authenticate(req, res, next) {
       });
     }
 
+    // Validate token_version revocation (authoritative clock-independent mechanism for current tokens)
+    const currentTokenVersion = Number(user.token_version ?? 0);
+    const hasTokenVersionClaim = decoded.token_version !== undefined && decoded.token_version !== null;
+    if (
+      (currentTokenVersion > 0 && (!hasTokenVersionClaim || Number(decoded.token_version) !== currentTokenVersion)) ||
+      (hasTokenVersionClaim && Number(decoded.token_version) !== currentTokenVersion)
+    ) {
+      return res.status(401).json({
+        success: false,
+        message: 'Session has been invalidated. Please log in again.',
+        code: 'TOKEN_REVOKED',
+      });
+    }
+
+    // Backward-compatible fallback for legacy tokens issued without a token_version claim:
+    // reject legacy tokens issued strictly before password_changed_at.
+    // Current tokens carrying a matching token_version are validated authoritatively above
+    // so PostgreSQL vs Node.js clock skew never falsely rejects a newly issued post-change token.
+    if (!hasTokenVersionClaim && user.password_changed_at && typeof decoded.iat === 'number') {
+      const changedAtSec = Math.floor(new Date(user.password_changed_at).getTime() / 1000);
+      if (!Number.isNaN(changedAtSec) && decoded.iat < changedAtSec) {
+        return res.status(401).json({
+          success: false,
+          message: 'Password was recently changed. Please log in again.',
+          code: 'TOKEN_REVOKED',
+        });
+      }
+    }
+
     // Attach sanitized user information
     req.user = {
       id: user.id,
@@ -101,6 +132,7 @@ async function authenticate(req, res, next) {
       email: user.email,
       role: user.role,
       role_id: user.role_id,
+      token_version: currentTokenVersion,
     };
 
     next();
@@ -156,7 +188,7 @@ function createRateLimiter({ windowMs = 15 * 60 * 1000, maxRequests = 10, messag
   }
 
   return (req, res, next) => {
-    const ip = req.ip || req.connection.remoteAddress || 'unknown';
+    const ip = req.ip || req.socket?.remoteAddress || 'unknown';
     const now = Date.now();
     const entry = requests.get(ip) || { count: 0, startTime: now };
 

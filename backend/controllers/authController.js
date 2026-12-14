@@ -3,7 +3,9 @@
  * TENZAL Luxury Resort - User Management Module | Student ID: 22CIS0274
  */
 
+const jwt = require('jsonwebtoken');
 const authService = require('../services/authService');
+const { JWT_SECRET } = require('../middleware/auth');
 const { validateRegister, validateLogin, validateChangePassword } = require('../validators/authValidator');
 
 /**
@@ -60,8 +62,29 @@ async function login(req, res, next) {
 
 /**
  * POST /api/auth/logout
+ * Atomically revokes the active session when a valid, non-revoked Bearer token is provided.
+ * An already-revoked token cannot bump token_version or terminate newer active sessions.
  */
-async function logout(_req, res) {
+async function logout(req, res) {
+  try {
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.split(' ')[1];
+      if (token) {
+        const decoded = jwt.verify(token, JWT_SECRET);
+        if (decoded && decoded.id) {
+          const expectedVersion =
+            decoded.token_version !== undefined && decoded.token_version !== null
+              ? Number(decoded.token_version)
+              : 0;
+          await authService.revokeUserTokens(decoded.id, expectedVersion);
+        }
+      }
+    }
+  } catch {
+    // Logout remains idempotent even if the client's token is already expired or invalid
+  }
+
   res.json({
     success: true,
     message: 'Logged out successfully. Please clear your local session tokens.',
@@ -86,6 +109,7 @@ async function refresh(req, res, next) {
       email: req.user.email,
       role: req.user.role,
       role_id: req.user.role_id,
+      token_version: Number(req.user.token_version ?? 0),
     });
 
     res.json({

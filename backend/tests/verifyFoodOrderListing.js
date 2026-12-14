@@ -72,9 +72,10 @@ const TEST_ORDERS = [
   {
     order_id: 101,
     order_code: 'ORD-20261120-AA1111',
+    room_id: 1,
     room_number: 'Room 3',
     room_name: 'Uva Valley View Room — Room 3',
-    customer_id: '4', // Guest A (ID: 4)
+    customer_id: 4, // Guest A (ID: 4)
     special_note: 'No spicy',
     subtotal: 5000.0,
     service_charge: 500.0,
@@ -101,7 +102,7 @@ const TEST_ORDERS = [
         order_id: 101,
         previous_status: null,
         new_status: 'Pending',
-        changed_by_user_id: '4',
+        changed_by_user_id: 4,
         change_reason: 'Order placed by guest',
         created_at: '2026-11-20T10:00:00.000Z',
       },
@@ -110,9 +111,10 @@ const TEST_ORDERS = [
   {
     order_id: 102,
     order_code: 'ORD-20261121-BB2222',
+    room_id: 2,
     room_number: 'Room 4',
     room_name: 'Ella Rock Panorama Suite — Room 4',
-    customer_id: '4', // Guest A (ID: 4)
+    customer_id: 4, // Guest A (ID: 4)
     special_note: null,
     subtotal: 8000.0,
     service_charge: 800.0,
@@ -139,7 +141,7 @@ const TEST_ORDERS = [
         order_id: 102,
         previous_status: 'Pending',
         new_status: 'In Kitchen',
-        changed_by_user_id: '2',
+        changed_by_user_id: 2,
         change_reason: 'Kitchen accepted order',
         created_at: '2026-11-21T12:05:00.000Z',
       },
@@ -148,9 +150,10 @@ const TEST_ORDERS = [
   {
     order_id: 103,
     order_code: 'ORD-20261121-CC3333',
+    room_id: 3,
     room_number: 'Room 5',
     room_name: 'Nine Skies Grand Pavilion — Room 5',
-    customer_id: '5', // Guest B (ID: 5)
+    customer_id: 5, // Guest B (ID: 5)
     special_note: 'Extra napkins',
     subtotal: 3500.0,
     service_charge: 350.0,
@@ -177,7 +180,7 @@ const TEST_ORDERS = [
         order_id: 103,
         previous_status: 'Out for Delivery',
         new_status: 'Delivered',
-        changed_by_user_id: '2',
+        changed_by_user_id: 2,
         change_reason: 'Delivered to room 5',
         created_at: '2026-11-21T14:40:00.000Z',
       },
@@ -237,6 +240,13 @@ foodDb.query = async function (text, params) {
     };
   }
 
+  // Intercept rooms table lookup for orders.room_id FK resolution
+  if (sql.includes('FROM rooms')) {
+    return {
+      rows: [{ id: 1, room_number: '3', name: 'Uva Valley View Room', status: 'active' }],
+    };
+  }
+
   // Intercept users table check from User Management authenticate middleware
   if (sql.includes('FROM users')) {
     return previousFoodDbQuery.apply(this, arguments);
@@ -248,8 +258,8 @@ foodDb.query = async function (text, params) {
 
     // Filter by customer_id
     if (sql.includes('customer_id = $1')) {
-      const custId = params[0];
-      filtered = filtered.filter((o) => o.customer_id === custId);
+      const custId = Number(params[0]);
+      filtered = filtered.filter((o) => Number(o.customer_id) === custId);
     }
 
     // Filter by status
@@ -517,7 +527,7 @@ async function runTests() {
     assert(res1.data.total === 2, `Total count is 2 (got ${res1.data.total})`);
     assert(res1.data.count === 2, `Result count is 2 (got ${res1.data.count})`);
     assert(
-      Array.isArray(res1.data.data) && res1.data.data.every((o) => o.customer_id === '4'),
+      Array.isArray(res1.data.data) && res1.data.data.every((o) => o.customer_id === 4),
       'Every returned order belongs to customer_id 4'
     );
     assert(
@@ -534,9 +544,9 @@ async function runTests() {
     });
     assert(res2.statusCode === 200, `Guest 5 receives HTTP 200 (got ${res2.statusCode})`);
     assert(res2.data.total === 1, `Guest 5 total count is 1 (got ${res2.data.total})`);
-    assert(res2.data.data[0].customer_id === '5', 'Order belongs to customer_id 5');
+    assert(res2.data.data[0].customer_id === 5, 'Order belongs to customer_id 5');
     assert(
-      !res2.data.data.some((o) => o.customer_id === '4'),
+      !res2.data.data.some((o) => o.customer_id === 4),
       'Guest 5 cannot see any orders of guest 4'
     );
 
@@ -549,7 +559,7 @@ async function runTests() {
     });
     assert(res3.statusCode === 200, 'Request with spoofed customer_id returns HTTP 200');
     assert(
-      Array.isArray(res3.data.data) && res3.data.data.every((o) => o.customer_id === '4'),
+      Array.isArray(res3.data.data) && res3.data.data.every((o) => o.customer_id === 4),
       'Spoofed customer_id=5 is ignored; only 4 orders returned'
     );
 
@@ -774,7 +784,7 @@ async function runTests() {
       },
     });
     assert(res22.statusCode === 201, `Authenticated checkout returns HTTP 201 (got ${res22.statusCode})`);
-    assert(res22.data.data.customer_id === '4', 'Authenticated order customer_id is 4');
+    assert(res22.data.data.customer_id === 4, 'Authenticated order customer_id is 4');
 
     // 23. Public tracking by code still works (GET /api/food/orders/code/:order_code)
     const res23 = await httpRequest({

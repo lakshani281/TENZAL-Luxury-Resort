@@ -19,6 +19,21 @@ const VALID_STATUS_TRANSITIONS = Object.freeze({
 const ALL_STATUSES = Object.freeze(['Pending', 'In Kitchen', 'Out for Delivery', 'Delivered', 'Cancelled']);
 
 /**
+ * Safely parse a nullable positive integer user/room identifier for PostgreSQL FK columns.
+ * Accepts positive integers or canonical numeric strings (e.g. 4 or '4'); returns null for null/undefined/empty.
+ *
+ * @param {number|string|null|undefined} value
+ * @returns {number|null}
+ */
+function parseNullablePositiveInt(value) {
+  if (value === undefined || value === null) return null;
+  const str = typeof value === 'number' ? String(value) : typeof value === 'string' ? value.trim() : '';
+  if (!/^[1-9]\d*$/.test(str)) return null;
+  const parsed = Number(str);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
+/**
  * Format raw order rows into a clean, typed Order entity.
  *
  * @param {Object} orderRow - Primary row from orders table
@@ -32,9 +47,10 @@ function formatOrder(orderRow, detailRows = [], historyRows = []) {
   return {
     order_id: orderRow.order_id,
     order_code: orderRow.order_code,
+    room_id: orderRow.room_id !== undefined ? orderRow.room_id : null,
     room_number: orderRow.room_number,
     room_name: orderRow.room_name,
-    customer_id: orderRow.customer_id,
+    customer_id: orderRow.customer_id !== undefined ? orderRow.customer_id : null,
     special_note: orderRow.special_note,
     subtotal: parseFloat(orderRow.subtotal),
     service_charge: parseFloat(orderRow.service_charge),
@@ -114,6 +130,7 @@ class OrderModel {
    */
   static async create({
     orderCode,
+    roomId = null,
     roomNumber,
     roomName,
     customerId = null,
@@ -126,6 +143,8 @@ class OrderModel {
   }) {
     const maxRetries = 3;
     let currentOrderCode = orderCode || generateOrderCode();
+    const normalizedCustomerId = parseNullablePositiveInt(customerId);
+    const normalizedRoomId = parseNullablePositiveInt(roomId);
 
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
       const client = await db.pool.connect();
@@ -137,6 +156,7 @@ class OrderModel {
         const orderInsertSql = `
           INSERT INTO orders (
             order_code,
+            room_id,
             room_number,
             room_name,
             customer_id,
@@ -146,14 +166,15 @@ class OrderModel {
             total_amount,
             status,
             estimated_delivery_minutes
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'Pending', $9)
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'Pending', $10)
           RETURNING *;
         `;
         const orderParams = [
           currentOrderCode,
+          normalizedRoomId,
           roomNumber,
           roomName,
-          customerId,
+          normalizedCustomerId,
           specialNote,
           subtotal,
           serviceCharge,
@@ -201,7 +222,7 @@ class OrderModel {
           ) VALUES ($1, NULL, 'Pending', $2, 'Order placed by guest via in-room dining mobile app')
           RETURNING *;
         `;
-        const { rows: historyRows } = await client.query(historyInsertSql, [orderId, customerId]);
+        const { rows: historyRows } = await client.query(historyInsertSql, [orderId, normalizedCustomerId]);
 
         // 4. Commit transaction
         await client.query('COMMIT');
@@ -470,11 +491,8 @@ class OrderModel {
         ? trimmedReason.slice(0, 255)
         : `Status transitioned from ${currentStatus} to ${targetStatus}`;
 
-      // Validate changedByUserId (keep nullable, max 64 chars)
-      const validatedChangedBy =
-        typeof changedByUserId === 'string' && changedByUserId.trim().length > 0
-          ? changedByUserId.trim().slice(0, 64)
-          : null;
+      // Validate changedByUserId as nullable positive integer for users(id) FK
+      const validatedChangedBy = parseNullablePositiveInt(changedByUserId);
 
       // 5. Update orders table status & updated_at
       const updateOrderSql = `
@@ -549,11 +567,11 @@ class OrderModel {
    * @returns {Promise<{ orders: Array<Object>, total: number, page: number, limit: number, totalPages: number }>}
    */
   static async findByCustomerId(customerId, { page = 1, limit = 10, status } = {}) {
-    if (customerId === undefined || customerId === null || String(customerId).trim().length === 0) {
+    const normalizedCustomerId = parseNullablePositiveInt(customerId);
+    if (normalizedCustomerId === null) {
       return { orders: [], total: 0, page: 1, limit: 10, totalPages: 0 };
     }
 
-    const normalizedCustomerId = String(customerId).trim();
     const safePage = Math.max(1, parseInt(page, 10) || 1);
     const safeLimit = Math.min(50, Math.max(1, parseInt(limit, 10) || 10));
     const offset = (safePage - 1) * safeLimit;
@@ -624,9 +642,10 @@ class OrderModel {
     const orders = orderRows.map((row) => ({
       order_id: row.order_id,
       order_code: row.order_code,
+      room_id: row.room_id !== undefined ? row.room_id : null,
       room_number: row.room_number,
       room_name: row.room_name,
-      customer_id: row.customer_id,
+      customer_id: row.customer_id !== undefined ? row.customer_id : null,
       special_note: row.special_note,
       subtotal: parseFloat(row.subtotal),
       service_charge: parseFloat(row.service_charge),
@@ -774,9 +793,10 @@ class OrderModel {
     const orders = orderRows.map((row) => ({
       order_id: row.order_id,
       order_code: row.order_code,
+      room_id: row.room_id !== undefined ? row.room_id : null,
       room_number: row.room_number,
       room_name: row.room_name,
-      customer_id: row.customer_id,
+      customer_id: row.customer_id !== undefined ? row.customer_id : null,
       special_note: row.special_note,
       subtotal: parseFloat(row.subtotal),
       service_charge: parseFloat(row.service_charge),

@@ -9,6 +9,10 @@ import OverviewPage from './pages/OverviewPage';
 import RoomsPage from './pages/RoomsPage';
 import BookingsPage from './pages/BookingsPage';
 import FoodOrdersPage from './pages/FoodOrdersPage';
+import CustomersPage from './pages/CustomersPage';
+import StaffRolesPage from './pages/StaffRolesPage';
+import ResortContentPage from './pages/ResortContentPage';
+import SettingsPage from './pages/SettingsPage';
 import PlaceholderPage from './pages/PlaceholderPage';
 
 function PublicLoginRoute() {
@@ -100,10 +104,9 @@ function App() {
                       <Route
                         path="/resort-content"
                         element={
-                          <PlaceholderPage
-                            title="Resort Content"
-                            subtitle="Editorial copy, resort story, amenities and policies"
-                          />
+                          <ProtectedRoute allowedRoles={['admin']}>
+                            <ResortContentPage />
+                          </ProtectedRoute>
                         }
                       />
                       <Route
@@ -118,30 +121,20 @@ function App() {
                       <Route
                         path="/customers"
                         element={
-                          <PlaceholderPage
-                            title="Customers"
-                            subtitle="Guest profiles, loyalty data, and preferences"
-                          />
+                          <ProtectedRoute allowedRoles={['admin']}>
+                            <CustomersPage />
+                          </ProtectedRoute>
                         }
                       />
                       <Route
                         path="/staff-roles"
                         element={
-                          <PlaceholderPage
-                            title="Staff & Roles"
-                            subtitle="Control access for authorized resort staff"
-                          />
+                          <ProtectedRoute allowedRoles={['admin']}>
+                            <StaffRolesPage />
+                          </ProtectedRoute>
                         }
                       />
-                      <Route
-                        path="/settings"
-                        element={
-                          <PlaceholderPage
-                            title="Settings"
-                            subtitle="Configure resort preferences, currencies, and notifications"
-                          />
-                        }
-                      />
+                      <Route path="/settings" element={<SettingsPage />} />
 
                       {/* Fallback */}
                       <Route path="*" element={<Navigate to="/" replace />} />

@@ -12,7 +12,8 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { getBookingById } from '../services/bookingApi';
-import { getAuthToken } from '../services/authStorage';
+import { getAuthToken, isSessionInvalidationError } from '../services/authStorage';
+import { useAuth } from '../context/AuthContext';
 
 function formatDateDisplay(value) {
   if (!value) return '—';
@@ -24,6 +25,7 @@ export default function BookingConfirmationScreen({
   onReturnHome,
   onBrowseRooms,
 }) {
+  const auth = useAuth();
   const [booking, setBooking] = useState(initialBooking);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState('');
@@ -33,10 +35,20 @@ export default function BookingConfirmationScreen({
     setRefreshing(true);
     setRefreshError('');
     try {
-      const token = await getAuthToken();
+      const token = auth?.token || (await getAuthToken());
       const fresh = await getBookingById(booking.id, token);
       setBooking(fresh);
     } catch (err) {
+      if (isSessionInvalidationError(err)) {
+        const isDeactivated =
+          err?.status === 403 &&
+          (err?.code === 'ACCOUNT_DEACTIVATED' || err?.data?.code === 'ACCOUNT_DEACTIVATED');
+        await auth?.handleUnauthorized?.(
+          isDeactivated
+            ? 'Your account has been deactivated. Please contact resort management.'
+            : 'Your session expired. Please sign in again.'
+        );
+      }
       setRefreshError(err?.message || 'Unable to refresh booking status.');
     } finally {
       setRefreshing(false);

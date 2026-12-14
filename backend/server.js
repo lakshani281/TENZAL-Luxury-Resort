@@ -6,6 +6,7 @@ const helmet = require('helmet');
 const db = require('./config/db');
 const { buildCorsOptions } = require('./config/corsConfig');
 const { helmetOptions } = require('./config/helmetConfig');
+const { resolveTrustProxy } = require('./config/trustProxyConfig');
 const { registerGracefulShutdown } = require('./config/gracefulShutdown');
 const { errorHandler } = require('./middleware/errorHandler');
 const roomRoutes = require('./routes/roomRoutes');
@@ -21,6 +22,7 @@ const corsOptions = buildCorsOptions();
 
 // --------------- Middleware ---------------
 
+app.set('trust proxy', resolveTrustProxy());
 app.disable('x-powered-by');
 app.use(helmet(helmetOptions));
 app.use(cors(corsOptions));
