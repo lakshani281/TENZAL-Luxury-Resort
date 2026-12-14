@@ -19,18 +19,27 @@ api.interceptors.request.use(
   (error) => Promise.reject(error)
 );
 
-// Response interceptor: handle 401 session expiration & format clear error messages
+// Response interceptor: handle 401 session expiration & 403 ACCOUNT_DEACTIVATED invalidation
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
-      // Clear expired token if unauthorized
-      const isAuthRequest = error.config?.url?.includes('/auth/login') || error.config?.url?.includes('/auth/register');
+    const status = error.response?.status;
+    const errorCode = error.response?.data?.code;
+    const isDeactivated = status === 403 && errorCode === 'ACCOUNT_DEACTIVATED';
+    const isSessionInvalidated = status === 401 || isDeactivated;
+
+    if (isSessionInvalidated) {
+      // Clear expired, revoked, or deactivated session (never redirect generic 403 role-denied errors)
+      const isAuthRequest =
+        error.config?.url?.includes('/auth/login') || error.config?.url?.includes('/auth/register');
       if (!isAuthRequest) {
         localStorage.removeItem('tenzal_token');
         localStorage.removeItem('tenzal_user');
-        if (window.location.pathname !== '/login') {
-          window.location.href = '/login?expired=true';
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new Event('tenzal:auth-expired'));
+          if (window.location.pathname !== '/login') {
+            window.location.href = isDeactivated ? '/login?deactivated=true' : '/login?expired=true';
+          }
         }
       }
     }
@@ -41,7 +50,8 @@ api.interceptors.response.use(
       'An unexpected error occurred while communicating with the server.';
 
     const customError = new Error(message);
-    customError.status = error.response?.status;
+    customError.status = status;
+    customError.code = errorCode;
     customError.data = error.response?.data;
     return Promise.reject(customError);
   }

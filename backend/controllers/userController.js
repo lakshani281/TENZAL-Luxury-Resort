@@ -152,7 +152,7 @@ async function updateUser(req, res, next) {
       });
     }
 
-    const user = await userService.updateUser(userId, req.body);
+    const user = await userService.updateUser(userId, req.body, req.user.id);
     res.json({
       success: true,
       message: 'User updated successfully.',
@@ -178,7 +178,7 @@ async function updateUserRole(req, res, next) {
       });
     }
 
-    const user = await userService.updateUserRole(userId, req.body.role);
+    const user = await userService.updateUserRole(userId, req.body.role, req.user.id);
     res.json({
       success: true,
       message: `User role updated to ${user.role}.`,

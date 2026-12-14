@@ -205,12 +205,20 @@ async function runTests() {
   }, guestToken);
   assert(goodPass.status === 200, 'Valid password change succeeds with 200 OK');
 
+  // Old token must be immediately invalidated after password change
+  const revokedTokenRes = await request('GET', '/api/auth/me', null, guestToken);
+  assert(
+    revokedTokenRes.status === 401 && revokedTokenRes.body?.code === 'TOKEN_REVOKED',
+    'Previous JWT is revoked immediately after password change (401 TOKEN_REVOKED)'
+  );
+
   // Verify new password can be used to log in
   const newLogin = await request('POST', '/api/auth/login', {
     email: uniqueEmail,
     password: 'NewPassword123!',
   });
   assert(newLogin.status === 200, 'Can log in immediately with the new password');
+  guestToken = newLogin.body.data.token;
 
   // 7. Security & Role-Based Access Control (RBAC)
   console.log('\n--- 7. Role-Based Access Control & Privilege Escalation Prevention ---');
@@ -269,6 +277,13 @@ async function runTests() {
   }, adminToken);
   assert(reactivateUser.status === 200 && reactivateUser.body.data.is_active === true, 'Admin can reactivate user account');
 
+  // Prior token from before role change / deactivation must stay revoked (401 TOKEN_REVOKED)
+  const staleAfterRoleChange = await request('GET', '/api/auth/me', null, guestToken);
+  assert(
+    staleAfterRoleChange.status === 401 && staleAfterRoleChange.body?.code === 'TOKEN_REVOKED',
+    'Prior JWT remains revoked after admin role change & account deactivation (401 TOKEN_REVOKED)'
+  );
+
   // Admin cannot deactivate themselves (Safety guard)
   const selfDeactivate = await request('PATCH', '/api/users/1/status', {
     is_active: false,
@@ -281,10 +296,15 @@ async function runTests() {
   assert(publicAbout.status === 200, 'Public can view resort About Us content');
   assert(publicAbout.body.data && publicAbout.body.data.title, 'About Us content contains title and resort story');
 
-  // Guest trying to modify About Us content -> 403
+  // Non-admin (staff / guest) trying to modify About Us content -> 403
+  const freshGuestLogin = await request('POST', '/api/auth/login', {
+    email: 'amelia@example.com',
+    password: 'Password123!',
+  });
+  const activeGuestToken = freshGuestLogin.body.data.token;
   const guestEditAbout = await request('PUT', '/api/about', {
     title: 'Hacked Title',
-  }, guestToken);
+  }, activeGuestToken);
   assert(guestEditAbout.status === 403, 'Guest is blocked from modifying About Us content (403 Forbidden)');
 
   // Admin editing About Us content

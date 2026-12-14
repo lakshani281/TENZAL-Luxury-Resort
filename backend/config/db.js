@@ -17,7 +17,12 @@
  * - Only activated when DB_USE_MEMORY=true is explicitly set in non-production environments.
  */
 
-const { Pool } = require('pg');
+const { Pool, types } = require('pg');
+
+// Preserve PostgreSQL DATE (OID 1082) columns as canonical 'YYYY-MM-DD' strings
+// instead of local-timezone JS Date objects (prevents UTC+ off-by-one date shifts).
+const PG_DATE_OID = 1082;
+types.setTypeParser(PG_DATE_OID, (value) => value);
 
 function parseTimeout(value, fallback) {
   if (value === undefined || value === null || String(value).trim() === '') {

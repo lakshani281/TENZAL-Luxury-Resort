@@ -96,16 +96,31 @@ async function updateUserProfile(userId, { name, phone, country, address, date_o
 }
 
 /**
- * Admin: Get all users with search, role, and status filters
+ * Admin: Get all users with search, role, and status filters,
+ * including pre-aggregated booking and food order counts (no join row duplication).
  */
 async function getAllUsers({ search, role, status } = {}) {
   let query = `
     SELECT u.id, u.name, u.email, u.role_id, u.is_active, u.last_login_at, u.created_at, u.updated_at,
            r.name AS role, r.name AS role_name,
-           p.phone, p.country, p.address, p.avatar_url, p.date_of_birth
+           p.phone, p.country, p.address, p.avatar_url, p.date_of_birth,
+           COALESCE(b_counts.bookings_count, 0)::int AS bookings_count,
+           COALESCE(o_counts.orders_count, 0)::int AS orders_count
     FROM users u
     JOIN roles r ON u.role_id = r.id
     LEFT JOIN user_profiles p ON u.id = p.user_id
+    LEFT JOIN (
+      SELECT user_id, COUNT(*)::int AS bookings_count
+      FROM bookings
+      WHERE user_id IS NOT NULL
+      GROUP BY user_id
+    ) b_counts ON b_counts.user_id = u.id
+    LEFT JOIN (
+      SELECT customer_id, COUNT(*)::int AS orders_count
+      FROM orders
+      WHERE customer_id IS NOT NULL
+      GROUP BY customer_id
+    ) o_counts ON o_counts.customer_id = u.id
     WHERE 1=1
   `;
   const params = [];
@@ -135,16 +150,30 @@ async function getAllUsers({ search, role, status } = {}) {
 }
 
 /**
- * Admin: Get single user by ID
+ * Admin: Get single user by ID (with pre-aggregated booking & order counts)
  */
 async function getUserById(id) {
   const res = await db.query(
     `SELECT u.id, u.name, u.email, u.role_id, u.is_active, u.last_login_at, u.created_at, u.updated_at,
             r.name AS role, r.name AS role_name,
-            p.phone, p.country, p.address, p.avatar_url, p.date_of_birth
+            p.phone, p.country, p.address, p.avatar_url, p.date_of_birth,
+            COALESCE(b_counts.bookings_count, 0)::int AS bookings_count,
+            COALESCE(o_counts.orders_count, 0)::int AS orders_count
      FROM users u
      JOIN roles r ON u.role_id = r.id
      LEFT JOIN user_profiles p ON u.id = p.user_id
+     LEFT JOIN (
+       SELECT user_id, COUNT(*)::int AS bookings_count
+       FROM bookings
+       WHERE user_id IS NOT NULL
+       GROUP BY user_id
+     ) b_counts ON b_counts.user_id = u.id
+     LEFT JOIN (
+       SELECT customer_id, COUNT(*)::int AS orders_count
+       FROM orders
+       WHERE customer_id IS NOT NULL
+       GROUP BY customer_id
+     ) o_counts ON o_counts.customer_id = u.id
      WHERE u.id = $1`,
     [id]
   );
@@ -164,6 +193,21 @@ async function getUserById(id) {
 async function createUser({ name, email, password, role = 'staff', phone, country, address }) {
   const cleanEmail = email.trim().toLowerCase();
 
+  if (
+    !password ||
+    typeof password !== 'string' ||
+    password.length < 8 ||
+    password.length > 128 ||
+    !/[A-Z]/.test(password) ||
+    !/[0-9]/.test(password)
+  ) {
+    const err = new Error(
+      'A valid password (8-128 characters including at least one uppercase letter and one numeric digit) is required when creating a user account.'
+    );
+    err.status = 400;
+    throw err;
+  }
+
   const existing = await db.query('SELECT id FROM users WHERE LOWER(email) = LOWER($1)', [cleanEmail]);
   if (existing.rows && existing.rows.length > 0) {
     const err = new Error('An account with this email address already exists.');
@@ -181,7 +225,7 @@ async function createUser({ name, email, password, role = 'staff', phone, countr
   const roleId = roleRes.rows[0].id;
   const roleName = roleRes.rows[0].name;
 
-  const passwordHash = await bcrypt.hash(password || 'Password123!', 10);
+  const passwordHash = await bcrypt.hash(password, 10);
 
   const userRes = await db.query(
     `INSERT INTO users (name, email, password_hash, role_id, is_active, created_at, updated_at)
@@ -202,104 +246,349 @@ async function createUser({ name, email, password, role = 'staff', phone, countr
 }
 
 /**
- * Admin: Update user details
+ * Shared transactional administrator safety guard.
+ * Locks the target user row and active administrator rows (FOR UPDATE OF u)
+ * to prevent self-deactivation, self-deletion, and concurrent last-admin removal.
  */
-async function updateUser(id, { name, email, role, phone, country, address, is_active }) {
-  const user = await getUserById(id);
+async function lockAndValidateAdminMutation(client, {
+  targetUserId,
+  currentAdminId,
+  nextRole = undefined,
+  nextIsActive = undefined,
+  isDeleting = false,
+}) {
+  const targetIdNum = Number(targetUserId);
+  const actorIdNum = currentAdminId !== undefined && currentAdminId !== null ? Number(currentAdminId) : null;
 
-  if (name !== undefined) {
-    await db.query('UPDATE users SET name = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2', [name.trim(), id]);
-  }
+  // Lock active admin rows first in deterministic ID order to avoid deadlocks under concurrency
+  const activeAdminsRes = await client.query(
+    `SELECT u.id
+     FROM users u
+     JOIN roles r ON u.role_id = r.id
+     WHERE LOWER(r.name) = 'admin' AND u.is_active = TRUE
+     ORDER BY u.id ASC
+     FOR UPDATE OF u`
+  );
 
-  if (email !== undefined && email.trim().toLowerCase() !== user.email.toLowerCase()) {
-    const duplicate = await db.query('SELECT id FROM users WHERE LOWER(email) = LOWER($1) AND id != $2', [email.trim().toLowerCase(), id]);
-    if (duplicate.rows && duplicate.rows.length > 0) {
-      const err = new Error('This email address is already in use by another account.');
-      err.status = 409;
-      throw err;
-    }
-    await db.query('UPDATE users SET email = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2', [email.trim().toLowerCase(), id]);
-  }
+  // Lock target user row
+  const targetRes = await client.query(
+    `SELECT u.id, u.name, u.email, u.role_id, u.is_active, r.name AS role
+     FROM users u
+     JOIN roles r ON u.role_id = r.id
+     WHERE u.id = $1
+     FOR UPDATE OF u`,
+    [targetIdNum]
+  );
 
-  if (role !== undefined) {
-    const roleRes = await db.query('SELECT id FROM roles WHERE LOWER(name) = LOWER($1)', [role.trim()]);
-    if (roleRes.rows && roleRes.rows.length > 0) {
-      await db.query('UPDATE users SET role_id = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2', [roleRes.rows[0].id, id]);
-    }
-  }
-
-  if (is_active !== undefined) {
-    await db.query('UPDATE users SET is_active = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2', [is_active, id]);
-  }
-
-  // Update profile fields
-  await updateUserProfile(id, { phone, country, address });
-
-  return getUserById(id);
-}
-
-/**
- * Admin: Update user role
- */
-async function updateUserRole(id, roleName) {
-  const targetUser = await getUserById(id);
-  const cleanRole = roleName.trim().toLowerCase();
-
-  const roleRes = await db.query('SELECT id, name FROM roles WHERE LOWER(name) = LOWER($1)', [cleanRole]);
-  if (!roleRes.rows || roleRes.rows.length === 0) {
-    const err = new Error(`Role '${roleName}' does not exist.`);
-    err.status = 400;
+  if (!targetRes.rows || targetRes.rows.length === 0) {
+    const err = new Error('User not found.');
+    err.status = 404;
     throw err;
   }
 
-  const newRoleId = roleRes.rows[0].id;
+  const targetUser = targetRes.rows[0];
+  const currentRoleLower = (targetUser.role || '').toLowerCase();
+  const resolvedNextRole = nextRole !== undefined ? String(nextRole).trim().toLowerCase() : currentRoleLower;
+  const resolvedNextActive = nextIsActive !== undefined ? Boolean(nextIsActive) : Boolean(targetUser.is_active);
 
-  // Prevent demoting last active admin
-  if (targetUser.role === 'admin' && cleanRole !== 'admin') {
-    const adminCountRes = await db.query(
-      `SELECT COUNT(*) AS count FROM users u
-       JOIN roles r ON u.role_id = r.id
-       WHERE r.name = 'admin' AND u.is_active = TRUE`
-    );
-    const count = parseInt(adminCountRes.rows[0]?.count || '1', 10);
-    if (count <= 1) {
-      const err = new Error('Cannot change role. The resort must have at least one active Administrator.');
-      err.status = 400;
-      throw err;
-    }
-  }
-
-  await db.query('UPDATE users SET role_id = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2', [newRoleId, id]);
-  return getUserById(id);
-}
-
-/**
- * Admin: Update user status (activate / deactivate)
- */
-async function updateUserStatus(id, isActive, currentAdminId) {
-  if (id === currentAdminId && !isActive) {
+  // 1. Block administrator self-deactivation on every path (PUT and PATCH)
+  if (actorIdNum !== null && targetIdNum === actorIdNum && nextIsActive === false) {
     const err = new Error('Administrators cannot deactivate their own account.');
     err.status = 400;
     throw err;
   }
 
-  await db.query('UPDATE users SET is_active = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2', [isActive, id]);
-  return getUserById(id);
-}
-
-/**
- * Admin: Delete user
- */
-async function deleteUser(id, currentAdminId) {
-  if (id === currentAdminId) {
+  // 2. Block administrator self-deletion
+  if (actorIdNum !== null && targetIdNum === actorIdNum && isDeleting) {
     const err = new Error('Administrators cannot delete their own account.');
     err.status = 400;
     throw err;
   }
 
-  const user = await getUserById(id);
-  await db.query('DELETE FROM users WHERE id = $1', [id]);
-  return { success: true, message: `User account for ${user.name} removed successfully.` };
+  // 3. Protect the last active administrator against demotion, deactivation, or deletion
+  const isCurrentlyActiveAdmin = currentRoleLower === 'admin' && Boolean(targetUser.is_active);
+  const removesActiveAdmin =
+    isCurrentlyActiveAdmin &&
+    (isDeleting || resolvedNextActive === false || resolvedNextRole !== 'admin');
+
+  if (removesActiveAdmin) {
+    const activeAdmins = activeAdminsRes.rows || [];
+    const remainingActiveAdmins = activeAdmins.filter((row) => Number(row.id) !== targetIdNum).length;
+    if (remainingActiveAdmins < 1) {
+      const err = new Error(
+        'Cannot complete this change. The resort must retain at least one active Administrator.'
+      );
+      err.status = 400;
+      throw err;
+    }
+  }
+
+  return targetUser;
+}
+
+/**
+ * Admin: Update user details (transactional with full admin protection & token invalidation)
+ */
+async function updateUser(id, { name, email, role, phone, country, address, is_active }, currentAdminId = null) {
+  const client = await db.connect();
+
+  try {
+    await client.query('BEGIN');
+
+    let newRoleId;
+    let normalizedRole;
+    if (role !== undefined) {
+      normalizedRole = role.trim().toLowerCase();
+      const roleRes = await client.query('SELECT id, name FROM roles WHERE LOWER(name) = LOWER($1)', [normalizedRole]);
+      if (!roleRes.rows || roleRes.rows.length === 0) {
+        const err = new Error(`Role '${role}' does not exist.`);
+        err.status = 400;
+        throw err;
+      }
+      newRoleId = roleRes.rows[0].id;
+    }
+
+    const user = await lockAndValidateAdminMutation(client, {
+      targetUserId: id,
+      currentAdminId,
+      nextRole: normalizedRole,
+      nextIsActive: is_active,
+    });
+
+    const userUpdates = [];
+    const userParams = [];
+    let idx = 1;
+    let shouldRevokeTokens = false;
+
+    if (name !== undefined) {
+      userUpdates.push(`name = $${idx++}`);
+      userParams.push(name.trim());
+    }
+
+    if (email !== undefined && email.trim().toLowerCase() !== user.email.toLowerCase()) {
+      const cleanEmail = email.trim().toLowerCase();
+      const duplicate = await client.query(
+        'SELECT id FROM users WHERE LOWER(email) = LOWER($1) AND id != $2',
+        [cleanEmail, id]
+      );
+      if (duplicate.rows && duplicate.rows.length > 0) {
+        const err = new Error('This email address is already in use by another account.');
+        err.status = 409;
+        throw err;
+      }
+      userUpdates.push(`email = $${idx++}`);
+      userParams.push(cleanEmail);
+      shouldRevokeTokens = true;
+    }
+
+    if (newRoleId !== undefined && Number(newRoleId) !== Number(user.role_id)) {
+      userUpdates.push(`role_id = $${idx++}`);
+      userParams.push(newRoleId);
+      shouldRevokeTokens = true;
+    }
+
+    if (is_active !== undefined && Boolean(is_active) !== Boolean(user.is_active)) {
+      userUpdates.push(`is_active = $${idx++}`);
+      userParams.push(Boolean(is_active));
+      if (!is_active) {
+        shouldRevokeTokens = true;
+      }
+    }
+
+    if (shouldRevokeTokens) {
+      userUpdates.push('token_version = COALESCE(token_version, 0) + 1');
+    }
+
+    if (userUpdates.length > 0) {
+      userUpdates.push('updated_at = CURRENT_TIMESTAMP');
+      userParams.push(id);
+      await client.query(
+        `UPDATE users SET ${userUpdates.join(', ')} WHERE id = $${idx}`,
+        userParams
+      );
+    }
+
+    // Update profile fields inside the same transaction if provided
+    if (phone !== undefined || country !== undefined || address !== undefined) {
+      const checkProfile = await client.query(
+        'SELECT id FROM user_profiles WHERE user_id = $1',
+        [id]
+      );
+      if (!checkProfile.rows || checkProfile.rows.length === 0) {
+        await client.query(
+          `INSERT INTO user_profiles (user_id, phone, country, address, created_at, updated_at)
+           VALUES ($1, $2, $3, $4, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+          [id, phone ?? null, country ?? 'Sri Lanka', address ?? null]
+        );
+      } else {
+        const pUpdates = [];
+        const pParams = [];
+        let pIdx = 1;
+        if (phone !== undefined) {
+          pUpdates.push(`phone = $${pIdx++}`);
+          pParams.push(phone);
+        }
+        if (country !== undefined) {
+          pUpdates.push(`country = $${pIdx++}`);
+          pParams.push(country);
+        }
+        if (address !== undefined) {
+          pUpdates.push(`address = $${pIdx++}`);
+          pParams.push(address);
+        }
+        if (pUpdates.length > 0) {
+          pUpdates.push('updated_at = CURRENT_TIMESTAMP');
+          pParams.push(id);
+          await client.query(
+            `UPDATE user_profiles SET ${pUpdates.join(', ')} WHERE user_id = $${pIdx}`,
+            pParams
+          );
+        }
+      }
+    }
+
+    await client.query('COMMIT');
+  } catch (error) {
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      // Ignore rollback errors on dropped connections
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
+
+  return getUserById(id);
+}
+
+/**
+ * Admin: Update user role (transactional with last-admin protection & token invalidation)
+ */
+async function updateUserRole(id, roleName, currentAdminId = null) {
+  const cleanRole = roleName.trim().toLowerCase();
+  const client = await db.connect();
+
+  try {
+    await client.query('BEGIN');
+
+    const roleRes = await client.query('SELECT id, name FROM roles WHERE LOWER(name) = LOWER($1)', [cleanRole]);
+    if (!roleRes.rows || roleRes.rows.length === 0) {
+      const err = new Error(`Role '${roleName}' does not exist.`);
+      err.status = 400;
+      throw err;
+    }
+
+    const newRoleId = roleRes.rows[0].id;
+    const targetUser = await lockAndValidateAdminMutation(client, {
+      targetUserId: id,
+      currentAdminId,
+      nextRole: cleanRole,
+    });
+
+    if (Number(targetUser.role_id) !== Number(newRoleId)) {
+      await client.query(
+        `UPDATE users
+         SET role_id = $1,
+             token_version = COALESCE(token_version, 0) + 1,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $2`,
+        [newRoleId, id]
+      );
+    }
+
+    await client.query('COMMIT');
+  } catch (error) {
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      // Ignore rollback errors
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
+
+  return getUserById(id);
+}
+
+/**
+ * Admin: Update user status (transactional with self-deactivation & last-admin protection)
+ */
+async function updateUserStatus(id, isActive, currentAdminId) {
+  const client = await db.connect();
+
+  try {
+    await client.query('BEGIN');
+
+    await lockAndValidateAdminMutation(client, {
+      targetUserId: id,
+      currentAdminId,
+      nextIsActive: Boolean(isActive),
+    });
+
+    if (!isActive) {
+      await client.query(
+        `UPDATE users
+         SET is_active = $1,
+             token_version = COALESCE(token_version, 0) + 1,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $2`,
+        [Boolean(isActive), id]
+      );
+    } else {
+      await client.query(
+        'UPDATE users SET is_active = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2',
+        [Boolean(isActive), id]
+      );
+    }
+
+    await client.query('COMMIT');
+  } catch (error) {
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      // Ignore rollback errors
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
+
+  return getUserById(id);
+}
+
+/**
+ * Admin: Delete user (transactional with self-deletion & last-admin protection)
+ */
+async function deleteUser(id, currentAdminId) {
+  const client = await db.connect();
+  let deletedName = '';
+
+  try {
+    await client.query('BEGIN');
+
+    const user = await lockAndValidateAdminMutation(client, {
+      targetUserId: id,
+      currentAdminId,
+      isDeleting: true,
+    });
+    deletedName = user.name;
+
+    await client.query('DELETE FROM users WHERE id = $1', [id]);
+    await client.query('COMMIT');
+  } catch (error) {
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      // Ignore rollback errors
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
+
+  return { success: true, message: `User account for ${deletedName} removed successfully.` };
 }
 
 /**

@@ -73,9 +73,10 @@ Order.create = async function (data) {
   const orderRecord = {
     order_id: orderId,
     order_code: orderCode,
+    room_id: data.roomId || null,
     room_number: data.roomNumber,
     room_name: data.roomName,
-    customer_id: data.customerId, // Should be null or verified string
+    customer_id: data.customerId, // Null or verified integer user ID
     special_note: data.specialNote,
     subtotal: parseFloat(data.subtotal),
     service_charge: parseFloat(data.serviceCharge),
@@ -331,7 +332,8 @@ async function runTestSuite() {
     guestAToken
   );
   assert(authCheckout.status === 201, 'Test 2: Authenticated guest checkout succeeds with 201 Created');
-  assert(authCheckout.body.data.customer_id === '4', 'Test 2: Authenticated order stores verified user ID "4"');
+  assert(authCheckout.body.data.customer_id === 4, 'Test 2: Authenticated order stores verified integer user ID 4');
+  assert(authCheckout.body.data.room_id === 2, 'Test 2: Order resolves canonical rooms(id) FK (Room 4 -> room_id 2)');
   const guestAOrderId = authCheckout.body.data.order_id;
   const guestAOrderCode = authCheckout.body.data.order_code;
 
@@ -362,8 +364,8 @@ async function runTestSuite() {
   );
   assert(spoofCheckout.status === 201, 'Test 3: Checkout with client-supplied customer_id succeeds');
   assert(
-    spoofCheckout.body.data.customer_id === '4' && spoofCheckout.body.data.customer_id !== '999_HACKER_SPOOFED_ID',
-    'Test 3: Client-supplied customer_id in request body is strictly ignored; verified token identity "4" stored'
+    spoofCheckout.body.data.customer_id === 4 && spoofCheckout.body.data.customer_id !== '999_HACKER_SPOOFED_ID',
+    'Test 3: Client-supplied customer_id in request body is strictly ignored; verified token identity 4 stored'
   );
 
   // Test 4: Invalid JWT returns 401
@@ -478,8 +480,8 @@ async function runTestSuite() {
 
   // Test 12: Status history records the authenticated staff user's ID
   assert(
-    staffTransition.body.data.history.changed_by_user_id === '2',
-    'Test 12: Audit history strictly records verified staff user ID "2" (Kasun Silva)'
+    staffTransition.body.data.history.changed_by_user_id === 2,
+    'Test 12: Audit history strictly records verified staff user ID 2 (Kasun Silva)'
   );
 
   // Admin progression: 'In Kitchen' -> 'Out for Delivery'
@@ -494,8 +496,8 @@ async function runTestSuite() {
   );
   assert(adminProgression.status === 200, 'Admin successfully transitions order to "Out for Delivery"');
   assert(
-    adminProgression.body.data.history.changed_by_user_id === '1',
-    'Audit history records verified admin user ID "1" (Nadeesha Perera)'
+    adminProgression.body.data.history.changed_by_user_id === 1,
+    'Audit history records verified admin user ID 1 (Nadeesha Perera)'
   );
 
   console.log('\n--- Step E: Public Tracking & Privacy Safeguards ---');

@@ -49,31 +49,43 @@ export default function OverviewPage() {
     loadOverview();
   }, [loadOverview]);
 
+  const totalRooms = roomStats ? Number(roomStats.total_rooms ?? 0) : null;
+  const activeRooms = roomStats ? Number(roomStats.active_rooms ?? 0) : 0;
+  const maintenanceRooms = roomStats ? Number(roomStats.maintenance_rooms ?? 0) : 0;
+  const totalBookings = bookingStats ? Number(bookingStats.total_bookings ?? 0) : null;
+  const confirmedBookings = bookingStats ? Number(bookingStats.confirmed_bookings ?? 0) : null;
+  const pendingBookings = bookingStats ? Number(bookingStats.pending_bookings ?? 0) : null;
+  const todayCheckIns = bookingStats ? Number(bookingStats.today_check_ins ?? 0) : 0;
+
   const statCards = [
     {
       label: 'Total Rooms',
-      value: roomStats?.total ?? '—',
-      sub: `${roomStats?.active ?? 0} active`,
+      value: totalRooms ?? '—',
+      sub: roomStats
+        ? `${activeRooms} active${maintenanceRooms > 0 ? ` · ${maintenanceRooms} maintenance` : ''}`
+        : error
+        ? 'Unavailable'
+        : 'Loading...',
       icon: BedDouble,
       accent: 'bg-[#245d6a]/10 text-[#245d6a]',
     },
     {
       label: 'Total Bookings',
-      value: bookingStats?.total ?? '—',
-      sub: 'All reservations',
+      value: totalBookings ?? '—',
+      sub: bookingStats ? `${todayCheckIns} check-ins today` : error ? 'Unavailable' : 'Loading...',
       icon: CalendarDays,
       accent: 'bg-sky-50 text-sky-700',
     },
     {
       label: 'Confirmed',
-      value: bookingStats?.confirmed ?? '—',
+      value: confirmedBookings ?? '—',
       sub: 'Ready for arrival',
       icon: CheckCircle2,
       accent: 'bg-emerald-50 text-emerald-700',
     },
     {
       label: 'Pending',
-      value: bookingStats?.pending ?? '—',
+      value: pendingBookings ?? '—',
       sub: 'Awaiting review',
       icon: Clock,
       accent: 'bg-amber-50 text-amber-700',

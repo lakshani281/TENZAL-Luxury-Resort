@@ -5,6 +5,7 @@
 
 const pool = require('../config/db');
 const { AppError } = require('../middleware/errorHandler');
+const { isValidDateString } = require('../validators/commonValidator');
 
 /**
  * Get all rooms with optional filtering.
@@ -214,8 +215,8 @@ const checkAllRoomsAvailability = async (checkIn, checkOut) => {
     throw new AppError('checkIn and checkOut query parameters are required.', 400);
   }
 
-  if (isNaN(Date.parse(checkIn)) || isNaN(Date.parse(checkOut))) {
-    throw new AppError('Invalid date format for checkIn or checkOut.', 400);
+  if (!isValidDateString(checkIn) || !isValidDateString(checkOut)) {
+    throw new AppError('Invalid date format for checkIn or checkOut. Expected YYYY-MM-DD.', 400);
   }
 
   if (new Date(checkOut) <= new Date(checkIn)) {

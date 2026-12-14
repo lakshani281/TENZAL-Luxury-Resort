@@ -30,14 +30,8 @@ import {
   updateOrderStatusInStorage,
   updateBatchOrderStatuses,
 } from '../services/orderStorage';
-import {
-  getAuthToken,
-  getAuthUser,
-  clearAuthSession,
-  login as loginGuest,
-  logout as logoutGuest,
-  isTokenExpired,
-} from '../services/authStorage';
+import { isTokenExpired, isSessionInvalidationError } from '../services/authStorage';
+import { useAuth } from '../context/AuthContext';
 
 // Soft Coastal Luxury Theme
 const THEME = {
@@ -146,14 +140,19 @@ export default function FoodMenuScreen({ navigation, onBack }) {
   const [isRefreshingOrders, setIsRefreshingOrders] = useState(false);
   const [ordersNotice, setOrdersNotice] = useState(null);
 
-  // Mobile Authentication & Authenticated Orders states (Student ID: 22CIS0328 - Phase 4 Step 5C)
-  const [authToken, setAuthToken] = useState(null);
-  const [authUser, setAuthUser] = useState(null);
+  // Shared Application Authentication State (Single Source of Truth)
+  const {
+    token: authToken,
+    user: authUser,
+    login: loginGuest,
+    logout: logoutGuest,
+    handleUnauthorized,
+  } = useAuth();
   const [accountOrders, setAccountOrders] = useState([]);
   const [isLoadingAccountOrders, setIsLoadingAccountOrders] = useState(false);
   const [accountOrdersError, setAccountOrdersError] = useState(null);
   const [accountOrdersTotal, setAccountOrdersTotal] = useState(0);
-  const [ordersViewTab, setOrdersViewTab] = useState('account'); // 'account' | 'device'
+  const [ordersViewTab, setOrdersViewTab] = useState(authToken ? 'account' : 'device'); // 'account' | 'device'
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
@@ -181,20 +180,29 @@ export default function FoodMenuScreen({ navigation, onBack }) {
       }
     } catch (err) {
       console.warn('[FoodMenuScreen] Failed to fetch account orders:', err);
-      if (err.status === 401) {
-        setAccountOrdersError('Authentication session expired (HTTP 401). Please sign in again.');
+      if (isSessionInvalidationError(err)) {
+        const isDeactivated =
+          err?.status === 403 &&
+          (err?.code === 'ACCOUNT_DEACTIVATED' || err?.data?.code === 'ACCOUNT_DEACTIVATED');
+        const msg = isDeactivated
+          ? 'Your account has been deactivated. Please contact resort management.'
+          : 'Authentication session expired (HTTP 401). Please sign in again.';
+        await handleUnauthorized(msg);
+        setAccountOrders([]);
+        setAccountOrdersTotal(0);
+        setAccountOrdersError(msg);
       } else {
         setAccountOrdersError(err.message || 'Unable to retrieve account orders. Please check your connection and retry.');
       }
     } finally {
       setIsLoadingAccountOrders(false);
     }
-  }, [authToken]);
+  }, [authToken, handleUnauthorized]);
 
-  // Load stored orders and active auth session on mount
+  // Load stored local device receipts on mount
   useEffect(() => {
     let isMounted = true;
-    async function initSession() {
+    async function initReceipts() {
       try {
         const stored = await loadRecentOrders();
         if (isMounted && Array.isArray(stored)) {
@@ -203,43 +211,30 @@ export default function FoodMenuScreen({ navigation, onBack }) {
       } catch (err) {
         console.warn('[FoodMenuScreen] Failed to load recent orders on mount:', err);
       }
-
-      try {
-        const token = await getAuthToken();
-        const user = await getAuthUser();
-        if (token && !isTokenExpired(token)) {
-          if (isMounted) {
-            setAuthToken(token);
-            setAuthUser(user);
-            setOrdersViewTab('account');
-          }
-          fetchAccountOrders(token);
-        } else if (token && isTokenExpired(token)) {
-          await clearAuthSession();
-          if (isMounted) {
-            setAuthToken(null);
-            setAuthUser(null);
-            setOrdersViewTab('device');
-          }
-        } else {
-          if (isMounted) {
-            setOrdersViewTab('device');
-          }
-        }
-      } catch (err) {
-        console.warn('[FoodMenuScreen] Auth init error:', err);
-      }
     }
-    initSession();
+    initReceipts();
     return () => {
       isMounted = false;
     };
-  }, [fetchAccountOrders]);
+  }, []);
 
-  // Handle guest login submission
-  const handleLoginSubmit = async (demoCredentials = null) => {
-    const email = (demoCredentials?.email || loginEmail || '').trim();
-    const password = demoCredentials?.password || loginPassword || '';
+  // Synchronize account orders whenever shared authentication state changes
+  useEffect(() => {
+    if (authToken && !isTokenExpired(authToken)) {
+      setOrdersViewTab('account');
+      fetchAccountOrders(authToken);
+    } else {
+      setAccountOrders([]);
+      setAccountOrdersTotal(0);
+      setAccountOrdersError(null);
+      setOrdersViewTab('device');
+    }
+  }, [authToken, fetchAccountOrders]);
+
+  // Handle guest login submission via shared AuthContext
+  const handleLoginSubmit = async () => {
+    const email = (loginEmail || '').trim();
+    const password = loginPassword || '';
 
     if (!email) {
       setLoginError('Please enter your resort account email address.');
@@ -253,16 +248,14 @@ export default function FoodMenuScreen({ navigation, onBack }) {
     setIsLoggingIn(true);
     setLoginError(null);
     try {
-      const { token, user } = await loginGuest({ email, password });
-      setAuthToken(token);
-      setAuthUser(user);
+      const { user } = await loginGuest({ email, password });
       setShowLoginModal(false);
       setLoginEmail('');
       setLoginPassword('');
       setOrdersViewTab('account');
       setNotificationMessage(`Welcome back, ${user.name || user.email}!`);
       setTimeout(() => setNotificationMessage(null), 4000);
-      fetchAccountOrders(token);
+      // Account orders are fetched once automatically via the shared authToken effect
     } catch (err) {
       console.error('[FoodMenuScreen] Login failed:', err);
       setLoginError(err.message || 'Login failed. Please verify your email and password.');
@@ -271,12 +264,10 @@ export default function FoodMenuScreen({ navigation, onBack }) {
     }
   };
 
-  // Handle guest logout (clears auth session; PRESERVES local device receipts!)
+  // Handle guest logout via shared AuthContext (PRESERVES local device receipts!)
   const handleLogout = async () => {
     try {
       await logoutGuest();
-      setAuthToken(null);
-      setAuthUser(null);
       setAccountOrders([]);
       setAccountOrdersTotal(0);
       setOrdersViewTab('device');
@@ -522,8 +513,9 @@ export default function FoodMenuScreen({ navigation, onBack }) {
     // Verify token expiry before submitting
     let tokenToSend = authToken;
     if (authToken && isTokenExpired(authToken)) {
+      await handleUnauthorized('Your authentication session has expired. Please sign in again.');
       // Strict requirement: Invalid/expired JWT does NOT silently become anonymous!
-      setCheckoutError('Your authentication session has expired. Please sign in again, or sign out to order as an in-room guest.');
+      setCheckoutError('Your authentication session has expired. Please sign in again, or place an in-room guest order after signing out.');
       return;
     }
 
@@ -613,9 +605,20 @@ export default function FoodMenuScreen({ navigation, onBack }) {
       }
     } catch (error) {
       console.error('[FoodMenuScreen] Order creation failed:', error);
-      // Strict negative auth handling: 401 surfaces directly to user without silent anonymous downgrade
-      if (error?.status === 401) {
-        setCheckoutError('Authentication failed (HTTP 401). Your session may be invalid or expired. Please sign in again or sign out to order as an in-room guest.');
+      // Strict negative auth handling: 401 or 403 ACCOUNT_DEACTIVATED clears invalid/revoked session without silent anonymous downgrade
+      if (isSessionInvalidationError(error)) {
+        const isDeactivated =
+          error?.status === 403 &&
+          (error?.code === 'ACCOUNT_DEACTIVATED' || error?.data?.code === 'ACCOUNT_DEACTIVATED');
+        const noticeMsg = isDeactivated
+          ? 'Your account has been deactivated. Please contact resort management.'
+          : 'Your session has expired or was invalidated. Please sign in again.';
+        await handleUnauthorized(noticeMsg);
+        setCheckoutError(
+          isDeactivated
+            ? 'Your account has been deactivated. Please contact resort management.'
+            : 'Authentication failed (HTTP 401). Your session expired or was revoked. Please sign in again, or retry as an in-room guest.'
+        );
       } else {
         const errorMsg =
           error.message ||
@@ -1826,7 +1829,7 @@ export default function FoodMenuScreen({ navigation, onBack }) {
               <Text style={styles.loginInputLabel}>Email Address</Text>
               <TextInput
                 style={styles.loginInput}
-                placeholder="e.g. amelia@example.com"
+                placeholder="you@example.com"
                 placeholderTextColor={THEME.mutedSlate}
                 value={loginEmail}
                 onChangeText={setLoginEmail}
@@ -1851,7 +1854,7 @@ export default function FoodMenuScreen({ navigation, onBack }) {
 
             <TouchableOpacity
               style={[styles.loginSubmitBtn, isLoggingIn && { opacity: 0.7 }]}
-              onPress={() => handleLoginSubmit()}
+              onPress={handleLoginSubmit}
               disabled={isLoggingIn}
               activeOpacity={0.85}
             >
@@ -1861,24 +1864,6 @@ export default function FoodMenuScreen({ navigation, onBack }) {
                 <Text style={styles.loginSubmitBtnText}>Sign In</Text>
               )}
             </TouchableOpacity>
-
-            {/* Development-Only Demo Shortcut (Guarded by __DEV__) */}
-            {Boolean(typeof __DEV__ !== 'undefined' ? __DEV__ : process.env.NODE_ENV !== 'production') && (
-              <TouchableOpacity
-                style={styles.loginDemoBtn}
-                onPress={() =>
-                  handleLoginSubmit({
-                    email: 'amelia@example.com',
-                    password: 'Password123!',
-                  })
-                }
-                disabled={isLoggingIn}
-                activeOpacity={0.8}
-              >
-                <Ionicons name="flash" size={14} color={THEME.oceanBlue} />
-                <Text style={styles.loginDemoBtnText}>Demo Guest Sign In (Amelia Hart)</Text>
-              </TouchableOpacity>
-            )}
 
             <TouchableOpacity
               style={styles.loginCancelBtn}

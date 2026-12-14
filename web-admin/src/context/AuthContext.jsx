@@ -37,6 +37,15 @@ export function AuthProvider({ children }) {
     }
 
     initAuth();
+
+    const handleAuthExpired = () => {
+      setUser(null);
+      setToken(null);
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('tenzal:auth-expired', handleAuthExpired);
+      return () => window.removeEventListener('tenzal:auth-expired', handleAuthExpired);
+    }
   }, []);
 
   const login = async (email, password) => {

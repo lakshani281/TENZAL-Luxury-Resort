@@ -8,7 +8,10 @@
     "dev": "node --watch server.js",
     "dev:nodemon": "nodemon server.js",
     "start:food": "node src/server.js",
-    "dev:food": "node --watch src/server.js"
+    "dev:food": "node --watch src/server.js",
+    "db:init": "node database/initDb.js",
+    "db:seed:menu": "node database/initDb.js --seed-menu",
+    "db:seed:dev": "node database/initDb.js --seed-dev"
   },
   "keywords": [
     "tenzal",

@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { useNavigate, useLocation, Link } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../components/common/Toast';
-import { Eye, EyeOff, Lock, Mail, ShieldCheck, ArrowRight } from 'lucide-react';
+import { Eye, EyeOff, Lock } from 'lucide-react';
 
 export default function LoginPage() {
   const navigate = useNavigate();
@@ -11,27 +11,30 @@ export default function LoginPage() {
   const toastContext = useToast();
   const addToast = toastContext?.addToast || toastContext?.showToast || (() => {});
 
-  const [email, setEmail] = useState('admin@tenzal.com');
-  const [password, setPassword] = useState('Password123!');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [rememberMe, setRememberMe] = useState(true);
+  const [rememberMe, setRememberMe] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
 
   const from = location.state?.from?.pathname || '/';
+  const searchParams = new URLSearchParams(location.search);
+  const sessionExpired = searchParams.get('expired') === 'true';
+  const accountDeactivated = searchParams.get('deactivated') === 'true';
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setErrorMessage('');
 
-    if (!email || !password) {
+    if (!email.trim() || !password) {
       setErrorMessage('Please provide both your email address and password.');
       return;
     }
 
     setIsSubmitting(true);
     try {
-      const user = await login(email, password);
+      const user = await login(email.trim(), password);
       addToast(`Welcome back, ${user.name}! Signed in as ${user.role}.`, 'success');
       navigate(from, { replace: true });
     } catch (err) {
@@ -41,13 +44,6 @@ export default function LoginPage() {
     } finally {
       setIsSubmitting(false);
     }
-  };
-
-  const setPreset = (presetEmail, presetRole) => {
-    setEmail(presetEmail);
-    setPassword('Password123!');
-    setErrorMessage('');
-    addToast(`Selected demo credentials for: ${presetRole}`, 'info');
   };
 
   return (
@@ -121,6 +117,26 @@ export default function LoginPage() {
             </p>
           </div>
 
+          {/* Account Deactivated Notice */}
+          {accountDeactivated && !errorMessage && (
+            <div className="mb-6 p-4 rounded-2xl bg-rose-50 border border-rose-200/80 text-rose-800 text-sm flex items-start gap-3">
+              <span className="w-2 h-2 rounded-full bg-rose-500 mt-1.5 shrink-0"></span>
+              <p className="leading-relaxed">
+                Your account has been deactivated. Please contact resort management for assistance.
+              </p>
+            </div>
+          )}
+
+          {/* Session Expired Notice */}
+          {sessionExpired && !accountDeactivated && !errorMessage && (
+            <div className="mb-6 p-4 rounded-2xl bg-amber-50 border border-amber-200/80 text-amber-800 text-sm flex items-start gap-3">
+              <span className="w-2 h-2 rounded-full bg-amber-500 mt-1.5 shrink-0"></span>
+              <p className="leading-relaxed">
+                Your previous session has expired or was invalidated. Please sign in again.
+              </p>
+            </div>
+          )}
+
           {/* Error Banner */}
           {errorMessage && (
             <div className="mb-6 p-4 rounded-2xl bg-rose-50 border border-rose-200/80 text-rose-700 text-sm flex items-start gap-3 animate-fade-in">
@@ -140,7 +156,8 @@ export default function LoginPage() {
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="admin@tenzal.com"
+                  placeholder="name@tenzal.com"
+                  autoComplete="email"
                   required
                   className="w-full px-4 py-3 bg-white text-sm text-gray-800 placeholder-gray-400 rounded-xl border border-gray-200 shadow-2xs focus:outline-hidden focus:ring-2 focus:ring-[#275965]/20 focus:border-[#275965] transition-all"
                 />
@@ -207,50 +224,14 @@ export default function LoginPage() {
             </button>
           </form>
 
-          {/* Prototype Quick Access Box (Matches recording badge) */}
-          <div className="mt-8 p-4 rounded-2xl bg-teal-50/70 border border-teal-100 text-xs text-teal-900">
+          {/* Security Notice */}
+          <div className="mt-8 p-4 rounded-2xl bg-gray-100/80 border border-gray-200/80 text-xs text-gray-600">
             <div className="flex items-start gap-2.5">
               <Lock className="w-4 h-4 text-[#245d6a] mt-0.5 shrink-0" />
-              <div>
-                <p className="font-semibold text-[#1e4852]">
-                  Prototype Access & Fast Demo Presets:
-                </p>
-                <p className="text-teal-800/80 mt-0.5">
-                  Click any role below to pre-fill verified demo credentials:
-                </p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPreset('admin@tenzal.com', 'Administrator')}
-                    className="px-2.5 py-1 bg-white border border-teal-200/90 rounded-lg font-medium text-[#1e4852] hover:bg-teal-100/60 cursor-pointer transition-colors shadow-2xs"
-                  >
-                    👑 Admin (Nadeesha)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPreset('kasun@tenzal.com', 'Staff')}
-                    className="px-2.5 py-1 bg-white border border-teal-200/90 rounded-lg font-medium text-[#1e4852] hover:bg-teal-100/60 cursor-pointer transition-colors shadow-2xs"
-                  >
-                    🧑‍💼 Staff (Kasun)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPreset('amelia@example.com', 'Guest')}
-                    className="px-2.5 py-1 bg-white border border-teal-200/90 rounded-lg font-medium text-[#1e4852] hover:bg-teal-100/60 cursor-pointer transition-colors shadow-2xs"
-                  >
-                    🏖️ Guest (Amelia)
-                  </button>
-                </div>
-              </div>
+              <p className="leading-relaxed">
+                Restricted to authorized TENZAL Luxury Resort staff and administrators. Contact your resort administrator if you require portal credentials or a password reset.
+              </p>
             </div>
-          </div>
-
-          {/* Register Link */}
-          <div className="mt-6 text-center text-xs text-gray-500">
-            Need a new resort account?{' '}
-            <Link to="/register" className="font-semibold text-[#275965] hover:underline">
-              Create an account
-            </Link>
           </div>
         </div>
       </div>

@@ -7,34 +7,83 @@ const pool = require('../config/db');
 const { AppError } = require('../middleware/errorHandler');
 
 /**
- * Generate the next booking reference (TZ-1001, TZ-1002, etc.)
+ * Allowed booking lifecycle status transitions.
+ *
+ * Lifecycle rules:
+ * - pending   -> confirmed | cancelled
+ * - confirmed -> completed | cancelled
+ * - cancelled -> pending | confirmed (reactivation strictly requires transactional room lock & availability re-check)
+ * - completed -> terminal state (no further status changes permitted)
  */
-const generateReference = async () => {
-  const result = await pool.query(
-    'SELECT reference FROM bookings ORDER BY id DESC LIMIT 1'
-  );
+const VALID_BOOKING_TRANSITIONS = Object.freeze({
+  pending: Object.freeze(['confirmed', 'cancelled']),
+  confirmed: Object.freeze(['completed', 'cancelled']),
+  cancelled: Object.freeze(['pending', 'confirmed']),
+  completed: Object.freeze([]),
+});
 
-  if (result.rows.length === 0) {
-    return 'TZ-1001';
+function assertValidStatusTransition(currentStatus, nextStatus) {
+  if (!nextStatus || currentStatus === nextStatus) {
+    return;
   }
+  const allowed = VALID_BOOKING_TRANSITIONS[currentStatus] || [];
+  if (!allowed.includes(nextStatus)) {
+    const allowedDesc = allowed.length > 0 ? allowed.join(', ') : 'none (terminal state)';
+    throw new AppError(
+      `Invalid booking status transition from '${currentStatus}' to '${nextStatus}'. Allowed transitions: ${allowedDesc}.`,
+      422
+    );
+  }
+}
 
-  const lastRef = result.rows[0].reference;
-  const match = lastRef.match(/TZ-(\d+)/);
-  if (match) {
-    const nextNum = parseInt(match[1], 10) + 1;
-    return `TZ-${nextNum}`;
+/**
+ * Generate the next unique booking reference (TZ-1001, TZ-1002, ...)
+ * using the atomic PostgreSQL sequence booking_reference_seq to prevent
+ * duplicate reference race conditions under concurrent requests.
+ */
+const generateReference = async (client = pool) => {
+  const result = await client.query("SELECT nextval('booking_reference_seq') AS next_ref");
+  const nextNum = result.rows[0]?.next_ref;
+  if (nextNum === undefined || nextNum === null) {
+    throw new AppError('Failed to allocate a unique booking reference.', 500);
   }
-  return `TZ-${Date.now().toString().slice(-4)}`;
+  return `TZ-${nextNum}`;
 };
 
 /**
- * Calculate number of nights between two dates.
+ * Normalize a DATE value (canonical YYYY-MM-DD string or legacy Date instance)
+ * into a canonical 'YYYY-MM-DD' calendar date string.
+ */
+const toIsoDateOnly = (value) => {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    const match = /^(\d{4}-\d{2}-\d{2})$/.exec(trimmed);
+    if (match) return match[1];
+  }
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const y = value.getFullYear();
+    const m = String(value.getMonth() + 1).padStart(2, '0');
+    const d = String(value.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  return String(value || '').trim();
+};
+
+/**
+ * Calculate number of calendar nights between two YYYY-MM-DD dates in UTC
+ * so timezone offsets and DST transitions never skew night counts.
  */
 const calculateNights = (checkIn, checkOut) => {
+  const startIso = toIsoDateOnly(checkIn);
+  const endIso = toIsoDateOnly(checkOut);
+  const startMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(startIso);
+  const endMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(endIso);
+  if (!startMatch || !endMatch) return 0;
+
+  const startUtc = Date.UTC(Number(startMatch[1]), Number(startMatch[2]) - 1, Number(startMatch[3]));
+  const endUtc = Date.UTC(Number(endMatch[1]), Number(endMatch[2]) - 1, Number(endMatch[3]));
   const msPerDay = 1000 * 60 * 60 * 24;
-  const start = new Date(checkIn);
-  const end = new Date(checkOut);
-  return Math.round((end - start) / msPerDay);
+  return Math.round((endUtc - startUtc) / msPerDay);
 };
 
 /**
@@ -141,6 +190,7 @@ const getBookingById = async (id) => {
 const createBooking = async (bookingData) => {
   const {
     room_id,
+    user_id,
     guest_name,
     guest_email,
     guest_phone,
@@ -205,15 +255,50 @@ const createBooking = async (bookingData) => {
     // 6. Calculate total amount
     const total_amount = (nights * parseFloat(room.price_per_night)).toFixed(2);
 
-    // 7. Generate reference
-    const reference = await generateReference();
+    // 6b. Resolve relational user_id (FK to users.id; nullable for walk-in guests)
+    let resolvedUserId = null;
+    if (user_id !== undefined && user_id !== null && user_id !== '') {
+      const parsedUserId = Number(user_id);
+      if (!Number.isInteger(parsedUserId) || parsedUserId < 1) {
+        throw new AppError('Invalid user_id. Must be a positive integer.', 400);
+      }
+      const userCheck = await client.query('SELECT id FROM users WHERE id = $1', [parsedUserId]);
+      if (!userCheck.rows || userCheck.rows.length === 0) {
+        throw new AppError('Referenced user account does not exist.', 400);
+      }
+      resolvedUserId = parsedUserId;
+    } else if (guest_email && String(guest_email).trim() !== '') {
+      const matchedUser = await client.query(
+        'SELECT id FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1',
+        [String(guest_email).trim()]
+      );
+      if (matchedUser.rows && matchedUser.rows.length > 0) {
+        resolvedUserId = matchedUser.rows[0].id;
+      }
+    }
+
+    // 7. Generate concurrency-safe reference from PostgreSQL sequence
+    const reference = await generateReference(client);
 
     // 8. Insert new booking
     const insertResult = await client.query(
-      `INSERT INTO bookings (reference, room_id, guest_name, guest_email, guest_phone, guest_count, check_in, check_out, total_amount, status, notes)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+      `INSERT INTO bookings (reference, room_id, user_id, guest_name, guest_email, guest_phone, guest_count, check_in, check_out, total_amount, status, notes)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
        RETURNING *`,
-      [reference, room_id, guest_name, guest_email || null, guest_phone || null, numGuests, check_in, check_out, total_amount, status, notes || '']
+      [
+        reference,
+        room_id,
+        resolvedUserId,
+        guest_name,
+        guest_email || null,
+        guest_phone || null,
+        numGuests,
+        check_in,
+        check_out,
+        total_amount,
+        status,
+        notes || '',
+      ]
     );
 
     await client.query('COMMIT');
@@ -234,11 +319,10 @@ const createBooking = async (bookingData) => {
 };
 
 /**
- * Update an existing booking.
+ * Update an existing booking with transactional locking, transition enforcement,
+ * and availability re-checking on room/date modifications or reactivation.
  */
 const updateBooking = async (id, bookingData) => {
-  const existing = await getBookingById(id);
-
   const {
     room_id,
     guest_name,
@@ -251,24 +335,60 @@ const updateBooking = async (id, bookingData) => {
     notes,
   } = bookingData;
 
-  const finalRoomId = room_id !== undefined ? parseInt(room_id, 10) : existing.room_id;
-  const finalCheckIn = check_in || existing.check_in;
-  const finalCheckOut = check_out || existing.check_out;
-  const finalGuestCount = guest_count !== undefined ? parseInt(guest_count, 10) : existing.guest_count;
-
   const client = await pool.connect();
 
   try {
     await client.query('BEGIN');
 
-    // Retrieve target room
-    const roomResult = await client.query('SELECT * FROM rooms WHERE id = $1 FOR UPDATE', [finalRoomId]);
-    if (roomResult.rows.length === 0) {
+    // 1. Lock the existing booking row first to serialize concurrent mutations on this booking
+    const existingRes = await client.query('SELECT * FROM bookings WHERE id = $1 FOR UPDATE', [id]);
+    if (!existingRes.rows || existingRes.rows.length === 0) {
+      throw new AppError('Booking not found.', 404);
+    }
+    const existing = existingRes.rows[0];
+
+    const existingCheckIn = toIsoDateOnly(existing.check_in);
+    const existingCheckOut = toIsoDateOnly(existing.check_out);
+    const finalRoomId = room_id !== undefined ? parseInt(room_id, 10) : existing.room_id;
+    const finalCheckIn = check_in !== undefined ? toIsoDateOnly(check_in) : existingCheckIn;
+    const finalCheckOut = check_out !== undefined ? toIsoDateOnly(check_out) : existingCheckOut;
+    const finalGuestCount = guest_count !== undefined ? parseInt(guest_count, 10) : existing.guest_count;
+    const finalStatus = status || existing.status;
+
+    // 2. Enforce booking status transition lifecycle rules
+    assertValidStatusTransition(existing.status, finalStatus);
+
+    // 2b. Protect finalized completed bookings against structural room/date/guest_count edits
+    if (existing.status === 'completed') {
+      const structuralChangeAttempted =
+        (room_id !== undefined && Number(finalRoomId) !== Number(existing.room_id)) ||
+        (check_in !== undefined && finalCheckIn !== existingCheckIn) ||
+        (check_out !== undefined && finalCheckOut !== existingCheckOut) ||
+        (guest_count !== undefined && Number(finalGuestCount) !== Number(existing.guest_count));
+
+      if (structuralChangeAttempted) {
+        throw new AppError(
+          'Completed bookings are finalized and cannot change room, dates, or guest count.',
+          422
+        );
+      }
+    }
+
+    // 3. Lock involved room row(s) in deterministic ascending ID order to avoid deadlocks
+    const roomIdsToLock = Array.from(new Set([Number(existing.room_id), Number(finalRoomId)])).sort((a, b) => a - b);
+    let room = null;
+    for (const lockRoomId of roomIdsToLock) {
+      const rRes = await client.query('SELECT * FROM rooms WHERE id = $1 FOR UPDATE', [lockRoomId]);
+      if (lockRoomId === Number(finalRoomId)) {
+        room = rRes.rows[0] || null;
+      }
+    }
+
+    if (!room) {
       throw new AppError('Selected room was not found.', 404);
     }
-    const room = roomResult.rows[0];
 
-    // Validate capacity
+    // 4. Validate capacity
     if (room.capacity && finalGuestCount > room.capacity) {
       throw new AppError(
         `Guest count (${finalGuestCount}) exceeds room capacity (${room.capacity} maximum).`,
@@ -276,14 +396,24 @@ const updateBooking = async (id, bookingData) => {
       );
     }
 
-    // Validate date sequence
+    // 5. Validate date sequence
     const nights = calculateNights(finalCheckIn, finalCheckOut);
     if (nights <= 0) {
       throw new AppError('Check-out date must be strictly after check-in date.', 400);
     }
 
-    // If room or dates changed, re-validate availability excluding this booking
-    if (room_id || check_in || check_out) {
+    // 6. Re-validate room availability when room/dates changed OR when reactivating a cancelled booking
+    const isReactivating = existing.status === 'cancelled' && finalStatus !== 'cancelled';
+    const roomOrDatesChanged = Boolean(room_id !== undefined || check_in !== undefined || check_out !== undefined);
+
+    if (finalStatus !== 'cancelled' && (roomOrDatesChanged || isReactivating)) {
+      if (room.status !== 'active') {
+        throw new AppError(
+          `Cannot assign or reactivate booking: room is currently '${room.status}'.`,
+          400
+        );
+      }
+
       const overlapResult = await client.query(
         `SELECT id, reference, check_in, check_out
          FROM bookings
@@ -297,13 +427,15 @@ const updateBooking = async (id, bookingData) => {
 
       if (overlapResult.rows.length > 0) {
         throw new AppError(
-          'Room is not available for the updated dates. A conflicting reservation already exists.',
+          isReactivating
+            ? 'Cannot reactivate cancelled booking: an overlapping reservation already exists for these dates.'
+            : 'Room is not available for the updated dates. A conflicting reservation already exists.',
           409
         );
       }
     }
 
-    // Recalculate amount
+    // 7. Recalculate amount
     const total_amount = (nights * parseFloat(room.price_per_night)).toFixed(2);
 
     const updateResult = await client.query(
@@ -334,7 +466,11 @@ const updateBooking = async (id, bookingData) => {
       nights,
     };
   } catch (error) {
-    await client.query('ROLLBACK');
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      // Ignore rollback errors
+    }
     throw error;
   } finally {
     client.release();
@@ -342,17 +478,76 @@ const updateBooking = async (id, bookingData) => {
 };
 
 /**
- * Update booking status only.
+ * Update booking status transactionally with transition validation and
+ * room availability re-verification on reactivation.
  */
 const updateBookingStatus = async (id, status) => {
-  await getBookingById(id);
+  const client = await pool.connect();
 
-  const result = await pool.query(
-    'UPDATE bookings SET status = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2 RETURNING *',
-    [status, id]
-  );
+  try {
+    await client.query('BEGIN');
 
-  return result.rows[0];
+    // 1. Lock booking row
+    const existingRes = await client.query('SELECT * FROM bookings WHERE id = $1 FOR UPDATE', [id]);
+    if (!existingRes.rows || existingRes.rows.length === 0) {
+      throw new AppError('Booking not found.', 404);
+    }
+    const existing = existingRes.rows[0];
+
+    // 2. Enforce allowed lifecycle transitions
+    assertValidStatusTransition(existing.status, status);
+
+    // 3. If reactivating a cancelled booking, lock the room and verify room status + non-overlap
+    if (existing.status === 'cancelled' && status !== 'cancelled') {
+      const roomRes = await client.query('SELECT * FROM rooms WHERE id = $1 FOR UPDATE', [existing.room_id]);
+      if (!roomRes.rows || roomRes.rows.length === 0) {
+        throw new AppError('Associated room was not found.', 404);
+      }
+      const room = roomRes.rows[0];
+      if (room.status !== 'active') {
+        throw new AppError(
+          `Cannot reactivate cancelled booking because room status is '${room.status}'.`,
+          400
+        );
+      }
+
+      const overlapResult = await client.query(
+        `SELECT id, reference, check_in, check_out
+         FROM bookings
+         WHERE room_id = $1
+           AND id != $4
+           AND status NOT IN ('cancelled')
+           AND check_in < $3
+           AND check_out > $2`,
+        [existing.room_id, existing.check_in, existing.check_out, id]
+      );
+
+      if (overlapResult.rows.length > 0) {
+        throw new AppError(
+          'Cannot reactivate cancelled booking: an overlapping active reservation already exists for these dates.',
+          409
+        );
+      }
+    }
+
+    // 4. Perform status update inside the same transaction
+    const result = await client.query(
+      'UPDATE bookings SET status = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2 RETURNING *',
+      [status, id]
+    );
+
+    await client.query('COMMIT');
+    return result.rows[0];
+  } catch (error) {
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      // Ignore rollback errors
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
 };
 
 /**
@@ -398,4 +593,6 @@ module.exports = {
   updateBookingStatus,
   getBookingStats,
   checkOverlap,
+  generateReference,
+  VALID_BOOKING_TRANSITIONS,
 };

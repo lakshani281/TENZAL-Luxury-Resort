@@ -63,25 +63,47 @@ async function getAboutContent({ includeDraft = false } = {}) {
 }
 
 /**
- * Update About Us content (Admin only)
+ * Update About Us content (Admin only).
+ * Safely handles an empty about_content table by inserting an initial record
+ * instead of silently updating 0 rows.
  */
 async function updateAboutContent(userId, { title, intro, content, status }) {
-  const current = await getAboutContent({ includeDraft: true });
+  const existingRes = await db.query(
+    `SELECT id, title, intro, content, status
+     FROM about_content
+     ORDER BY id ASC
+     LIMIT 1`
+  );
 
-  const newTitle = title !== undefined ? title.trim() : current.title;
-  const newIntro = intro !== undefined ? intro.trim() : current.intro;
-  const newContent = content !== undefined ? content.trim() : current.content;
-  const newStatus = status !== undefined ? status : current.status;
+  const existing = existingRes.rows && existingRes.rows.length > 0 ? existingRes.rows[0] : null;
+  const base = existing || DEFAULT_PUBLISHED_ABOUT;
+
+  const newTitle = title !== undefined ? title.trim() : base.title;
+  const newIntro = intro !== undefined ? intro.trim() : base.intro;
+  const newContent = content !== undefined ? content.trim() : base.content;
+  const newStatus = status !== undefined ? status : base.status;
+
+  if (!existing) {
+    const insertRes = await db.query(
+      `INSERT INTO about_content (title, intro, content, status, updated_by, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+       RETURNING *`,
+      [newTitle, newIntro, newContent, newStatus, userId]
+    );
+    return insertRes.rows && insertRes.rows.length > 0
+      ? insertRes.rows[0]
+      : { title: newTitle, intro: newIntro, content: newContent, status: newStatus, updated_by: userId };
+  }
 
   const res = await db.query(
     `UPDATE about_content
      SET title = $1, intro = $2, content = $3, status = $4, updated_by = $5, updated_at = CURRENT_TIMESTAMP
      WHERE id = $6
      RETURNING *`,
-    [newTitle, newIntro, newContent, newStatus, userId, current.id || 1]
+    [newTitle, newIntro, newContent, newStatus, userId, existing.id]
   );
 
-  return res.rows && res.rows.length > 0 ? res.rows[0] : current;
+  return res.rows && res.rows.length > 0 ? res.rows[0] : existing;
 }
 
 module.exports = {

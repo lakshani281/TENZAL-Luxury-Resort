@@ -35,27 +35,31 @@ export default function Sidebar() {
     .slice(0, 2)
     .toUpperCase();
 
+  const userRole = (user?.role || '').toLowerCase();
+  const canAccess = (item) =>
+    !item.allowedRoles || item.allowedRoles.includes(userRole);
+
   const mainNav = [
     { name: 'Overview', path: '/', icon: LayoutGrid, activeMatch: (p) => p === '/' || p === '/overview' },
     { name: 'Rooms', path: '/rooms', icon: BedDouble, activeMatch: (p) => p.startsWith('/rooms') },
     { name: 'Bookings', path: '/bookings', icon: CalendarDays, activeMatch: (p) => p.startsWith('/bookings') },
     { name: 'Food Menu', path: '/food-menu', icon: UtensilsCrossed, activeMatch: (p) => p.startsWith('/food-menu') },
     { name: 'Food Orders', path: '/food-orders', icon: ShoppingBag, activeMatch: (p) => p.startsWith('/food-orders') },
-  ];
+  ].filter(canAccess);
 
   const contentNav = [
     { name: 'Gallery', path: '/gallery', icon: Image },
     { name: 'Destinations', path: '/destinations', icon: MapPin },
     { name: 'Plan My Day Data', path: '/plan-my-day', icon: Compass },
-    { name: 'Resort Content', path: '/resort-content', icon: FileText },
+    { name: 'Resort Content', path: '/resort-content', icon: FileText, allowedRoles: ['admin'] },
     { name: 'Customer Inquiries', path: '/inquiries', icon: Mail, badge: '5' },
-  ];
+  ].filter(canAccess);
 
   const managementNav = [
-    { name: 'Customers', path: '/customers', icon: Users },
-    { name: 'Staff & Roles', path: '/staff-roles', icon: ShieldCheck },
-    { name: 'Settings', path: '/settings', icon: Sun },
-  ];
+    { name: 'Customers', path: '/customers', icon: Users, allowedRoles: ['admin'] },
+    { name: 'Staff & Roles', path: '/staff-roles', icon: ShieldCheck, allowedRoles: ['admin'] },
+    { name: 'Settings', path: '/settings', icon: Sun, allowedRoles: ['admin', 'staff'] },
+  ].filter(canAccess);
 
   return (
     <aside className="w-64 min-w-[16rem] bg-[#14333b] text-gray-300 flex flex-col justify-between border-r border-[#1e444e] shrink-0 h-screen sticky top-0">

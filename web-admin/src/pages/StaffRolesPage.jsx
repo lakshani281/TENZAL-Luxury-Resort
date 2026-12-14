@@ -7,17 +7,15 @@ import userApi from '../api/userApi';
 import {
   ShieldCheck,
   Plus,
-  Search,
   UserCheck,
   UserX,
   Edit2,
-  Trash2,
-  Lock,
-  Mail,
-  Phone,
   Shield,
-  Check,
   ChevronDown,
+  Eye,
+  EyeOff,
+  AlertCircle,
+  RefreshCw,
 } from 'lucide-react';
 
 export default function StaffRolesPage() {
@@ -27,8 +25,9 @@ export default function StaffRolesPage() {
 
   const [staffList, setStaffList] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeTab, setActiveTab] = useState('All'); // 'All', 'Active', 'Draft' (Inactive)
+  const [activeTab, setActiveTab] = useState('All'); // 'All', 'Active', 'Inactive'
   const [statusFilter, setStatusFilter] = useState('all');
 
   // Modals state
@@ -36,12 +35,13 @@ export default function StaffRolesPage() {
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
   const [selectedStaff, setSelectedStaff] = useState(null);
+  const [showNewPassword, setShowNewPassword] = useState(false);
 
-  // Form states
+  // Form states (never pre-populate hardcoded default passwords)
   const [addForm, setAddForm] = useState({
     name: '',
     email: '',
-    password: 'Password123!',
+    password: '',
     role: 'staff',
     phone: '',
   });
@@ -59,13 +59,18 @@ export default function StaffRolesPage() {
   // Load staff records from API
   const loadStaff = async () => {
     setIsLoading(true);
+    setError(null);
     try {
       const data = await userApi.getAllUsers();
       // Filter for staff & admin members
-      const staffMembers = data.filter((u) => u.role === 'admin' || u.role === 'staff');
+      const staffMembers = (Array.isArray(data) ? data : []).filter(
+        (u) => u.role === 'admin' || u.role === 'staff'
+      );
       setStaffList(staffMembers);
     } catch (err) {
-      addToast(err.message || 'Failed to load staff list.', 'error');
+      const msg = err.message || 'Failed to load staff list.';
+      setError(msg);
+      addToast(msg, 'error');
     } finally {
       setIsLoading(false);
     }
@@ -102,15 +107,28 @@ export default function StaffRolesPage() {
   // Handle Add Staff
   const handleAddStaff = async (e) => {
     e.preventDefault();
+    if (
+      !addForm.password ||
+      addForm.password.length < 8 ||
+      !/[A-Z]/.test(addForm.password) ||
+      !/[0-9]/.test(addForm.password)
+    ) {
+      addToast(
+        'Initial password must be at least 8 characters and include at least one uppercase letter and one number.',
+        'warning'
+      );
+      return;
+    }
     setIsSubmitting(true);
     try {
       await userApi.createUser(addForm);
       addToast(`Staff account for ${addForm.name} created successfully.`, 'success');
       setIsAddModalOpen(false);
+      setShowNewPassword(false);
       setAddForm({
         name: '',
         email: '',
-        password: 'Password123!',
+        password: '',
         role: 'staff',
         phone: '',
       });
@@ -192,14 +210,13 @@ export default function StaffRolesPage() {
   };
 
   const formatLastActive = (staff) => {
-    if (staff.email === 'nadeesha@tenzal.com') return 'Now';
-    if (staff.email === 'kasun@tenzal.com') return 'Today · 8:14 AM';
-    if (staff.email === 'mfernando@tenzal.com') return '21 Jun';
     if (staff.last_login_at) {
       const d = new Date(staff.last_login_at);
-      return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+      if (!Number.isNaN(d.getTime())) {
+        return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+      }
     }
-    return 'Recently';
+    return 'Never signed in';
   };
 
   return (
@@ -256,14 +273,31 @@ export default function StaffRolesPage() {
         </div>
       </div>
 
-      {/* Main Table Card (Pixel-match to Video 064s) */}
+      {error && (
+        <div className="mb-6 bg-rose-50 border border-rose-200 text-rose-800 rounded-2xl p-4 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 text-sm">
+            <AlertCircle className="w-5 h-5 text-rose-500 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={loadStaff}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Retry
+          </button>
+        </div>
+      )}
+
+      {/* Main Table Card */}
       <div className="bg-white rounded-3xl border border-gray-200/90 shadow-2xs overflow-hidden">
         <div className="p-6 border-b border-gray-100">
           <h3 className="font-serif text-lg font-bold text-gray-900">
             Staff & Roles Records
           </h3>
           <p className="text-xs text-gray-400 mt-0.5">
-            Prototype data — select any record to view or update
+            Select any authorized account to update profile details, role permissions, or account status
           </p>
         </div>
 
@@ -477,17 +511,30 @@ export default function StaffRolesPage() {
 
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wider text-gray-700 mb-1">
-              Temporary Password *
+              Initial Password *
             </label>
-            <input
-              type="text"
-              required
-              value={addForm.password}
-              onChange={(e) => setAddForm({ ...addForm, password: e.target.value })}
-              className="w-full px-3.5 py-2 text-sm bg-gray-50 rounded-xl border border-gray-200 font-mono text-gray-700"
-            />
+            <div className="relative">
+              <input
+                type={showNewPassword ? 'text' : 'password'}
+                required
+                minLength={8}
+                autoComplete="new-password"
+                placeholder="Enter a strong initial password (min. 8 characters)"
+                value={addForm.password}
+                onChange={(e) => setAddForm({ ...addForm, password: e.target.value })}
+                className="w-full pl-3.5 pr-10 py-2 text-sm bg-white rounded-xl border border-gray-200 text-gray-800 focus:outline-hidden focus:ring-2 focus:ring-[#275965]/20 focus:border-[#275965]"
+              />
+              <button
+                type="button"
+                onClick={() => setShowNewPassword((prev) => !prev)}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-1 cursor-pointer"
+                aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+              >
+                {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
             <p className="text-[11px] text-gray-400 mt-1">
-              New staff member can change password on first login via Settings.
+              Provide a unique initial password (min. 8 characters with 1 uppercase letter and 1 number). The staff member should change it on first login via Settings.
             </p>
           </div>
 

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import Header from '../components/layout/Header';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../components/common/Toast';
@@ -8,18 +9,17 @@ import {
   User,
   Shield,
   KeyRound,
-  Sliders,
   Check,
   X,
   Building,
-  Save,
-  RotateCcw,
 } from 'lucide-react';
 
 export default function SettingsPage() {
-  const { user, updateProfile, refreshUser } = useAuth();
+  const navigate = useNavigate();
+  const { user, updateProfile, logout } = useAuth();
   const toastContext = useToast();
   const addToast = toastContext?.addToast || toastContext?.showToast || (() => {});
+  const isAdmin = (user?.role || '').toLowerCase() === 'admin';
 
   const [activeTab, setActiveTab] = useState('My Account');
 
@@ -62,17 +62,18 @@ export default function SettingsPage() {
     }
   }, [user]);
 
-  // Load About Content for Resort Profile tab
+  // Load About Content for Resort Profile tab (Admin only -> uses /api/about/manage)
   useEffect(() => {
+    if (!isAdmin) return;
     async function loadAbout() {
       try {
-        const data = await aboutApi.getAboutContent();
+        const data = await aboutApi.getManageAboutContent();
         if (data) {
           setAboutForm({
             title: data.title || '',
             intro: data.intro || '',
             content: data.content || '',
-            status: data.status || 'published',
+            status: data.status || 'draft',
           });
         }
       } catch (err) {
@@ -80,7 +81,7 @@ export default function SettingsPage() {
       }
     }
     loadAbout();
-  }, []);
+  }, [isAdmin]);
 
   // Save Profile Handler
   const handleSaveProfile = async (e) => {
@@ -126,8 +127,10 @@ export default function SettingsPage() {
         newPassword: passwordForm.newPassword,
         confirmPassword: passwordForm.confirmPassword,
       });
-      addToast('Password changed successfully! Keep it secure.', 'success');
+      addToast('Password changed successfully! Please sign in again with your new password.', 'success');
       setPasswordForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+      await logout();
+      navigate('/login', { replace: true });
     } catch (err) {
       addToast(err.message || 'Failed to change password.', 'error');
     } finally {
@@ -151,7 +154,7 @@ export default function SettingsPage() {
 
   const navTabs = [
     { name: 'My Account', icon: User },
-    { name: 'Resort Profile', icon: Building },
+    ...(isAdmin ? [{ name: 'Resort Profile', icon: Building }] : []),
     { name: 'Change Password', icon: KeyRound },
     { name: 'Access Preferences', icon: Shield },
   ];
@@ -326,8 +329,8 @@ export default function SettingsPage() {
             </div>
           )}
 
-          {/* TAB 2: RESORT PROFILE / ABOUT US */}
-          {activeTab === 'Resort Profile' && (
+          {/* TAB 2: RESORT PROFILE / ABOUT US (Admin Only) */}
+          {isAdmin && activeTab === 'Resort Profile' && (
             <div>
               <div className="mb-8">
                 <h3 className="font-serif text-2xl font-bold text-gray-900">
