@@ -1,5 +1,6 @@
 import React from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { useAuth } from '../../context/AuthContext';
 import {
   LayoutGrid,
   BedDouble,
@@ -19,6 +20,24 @@ import {
 
 export default function Sidebar() {
   const location = useLocation();
+  const navigate = useNavigate();
+  const { user, logout } = useAuth();
+
+  const handleLogout = async () => {
+    await logout();
+    navigate('/login', { replace: true });
+  };
+
+  const initials = (user?.name || 'NP')
+    .split(' ')
+    .map((part) => part[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+
+  const userRole = (user?.role || '').toLowerCase();
+  const canAccess = (item) =>
+    !item.allowedRoles || item.allowedRoles.includes(userRole);
 
   const mainNav = [
     { name: 'Overview', path: '/', icon: LayoutGrid, activeMatch: (p) => p === '/' || p === '/overview' },
@@ -26,21 +45,21 @@ export default function Sidebar() {
     { name: 'Bookings', path: '/bookings', icon: CalendarDays, activeMatch: (p) => p.startsWith('/bookings') },
     { name: 'Food Menu', path: '/food-menu', icon: UtensilsCrossed, activeMatch: (p) => p.startsWith('/food-menu') },
     { name: 'Food Orders', path: '/food-orders', icon: ShoppingBag, activeMatch: (p) => p.startsWith('/food-orders') },
-  ];
+  ].filter(canAccess);
 
   const contentNav = [
     { name: 'Gallery', path: '/gallery', icon: Image },
     { name: 'Destinations', path: '/destinations', icon: MapPin },
     { name: 'Plan My Day Data', path: '/plan-my-day', icon: Compass },
-    { name: 'Resort Content', path: '/resort-content', icon: FileText },
+    { name: 'Resort Content', path: '/resort-content', icon: FileText, allowedRoles: ['admin'] },
     { name: 'Customer Inquiries', path: '/inquiries', icon: Mail, badge: '5' },
-  ];
+  ].filter(canAccess);
 
   const managementNav = [
-    { name: 'Customers', path: '/customers', icon: Users },
-    { name: 'Staff & Roles', path: '/staff-roles', icon: ShieldCheck },
-    { name: 'Settings', path: '/settings', icon: Sun },
-  ];
+    { name: 'Customers', path: '/customers', icon: Users, allowedRoles: ['admin'] },
+    { name: 'Staff & Roles', path: '/staff-roles', icon: ShieldCheck, allowedRoles: ['admin'] },
+    { name: 'Settings', path: '/settings', icon: Sun, allowedRoles: ['admin', 'staff'] },
+  ].filter(canAccess);
 
   return (
     <aside className="w-64 min-w-[16rem] bg-[#14333b] text-gray-300 flex flex-col justify-between border-r border-[#1e444e] shrink-0 h-screen sticky top-0">
@@ -162,17 +181,19 @@ export default function Sidebar() {
       <div className="p-3 border-t border-[#1e444e] flex items-center justify-between bg-[#112a31]">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-9 h-9 rounded-full bg-[#d8b5a0] text-[#4a2e1d] font-semibold flex items-center justify-center text-xs shrink-0 shadow-xs">
-            NP
+            {initials}
           </div>
           <div className="truncate">
-            <p className="text-xs font-semibold text-white truncate">Nadeesha</p>
-            <p className="text-[10px] text-teal-200/70 truncate">Administrator</p>
+            <p className="text-xs font-semibold text-white truncate">{user?.name || 'Staff User'}</p>
+            <p className="text-[10px] text-teal-200/70 truncate capitalize">{user?.role || 'Administrator'}</p>
           </div>
         </div>
         <button
           type="button"
+          onClick={handleLogout}
           className="text-gray-400 hover:text-white p-1.5 rounded-lg hover:bg-white/5 transition-colors cursor-pointer"
           title="Sign out"
+          aria-label="Sign out"
         >
           <LogOut className="w-4 h-4" />
         </button>
