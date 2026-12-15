@@ -1,3 +1,4 @@
+
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
@@ -7,6 +8,7 @@ const { helmetOptions } = require('../config/helmetConfig');
 const { resolveTrustProxy } = require('../config/trustProxyConfig');
 const { errorHandler } = require('../middleware/errorHandler');
 const foodRoutes = require('./routes/food.routes');
+const destinationRoutes = require('./routes/destination.routes');
 
 const app = express();
 const corsOptions = buildCorsOptions();
@@ -53,6 +55,9 @@ app.get('/api/db-health', async (req, res) => {
 
 // Food Ordering API routes
 app.use('/api/food', foodRoutes);
+
+// Destination Discovery API routes
+app.use('/api/destinations', destinationRoutes);
 
 // Global error handler
 app.use(errorHandler);
