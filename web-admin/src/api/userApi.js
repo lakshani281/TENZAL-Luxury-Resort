@@ -19,8 +19,25 @@ export const userApi = {
     if (filters.role) params.append('role', filters.role);
     if (filters.status) params.append('status', filters.status);
 
-    const res = await api.get(`/users?${params.toString()}`);
+    const query = params.toString();
+    const res = await api.get(query ? `/users?${query}` : '/users');
     return res.data.data;
+  },
+
+  getUsersPaginated: async (filters = {}) => {
+    const params = {};
+    if (filters.search) params.search = filters.search;
+    if (filters.role) params.role = filters.role;
+    if (filters.status) params.status = filters.status;
+    if (filters.page) params.page = filters.page;
+    if (filters.limit) params.limit = filters.limit;
+
+    const res = await api.get('/users', { params });
+    return {
+      data: Array.isArray(res.data?.data) ? res.data.data : [],
+      pagination: res.data?.pagination || null,
+      count: res.data?.count ?? 0,
+    };
   },
 
   getUserById: async (id) => {

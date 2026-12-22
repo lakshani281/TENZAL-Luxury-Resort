@@ -1,14 +1,26 @@
 const roomService = require('../services/roomService');
-const { parsePositiveIntId, isValidDateString } = require('../validators/commonValidator');
+const {
+  parsePositiveIntId,
+  isValidDateString,
+  extractQueryString,
+} = require('../validators/commonValidator');
+
+function isPrivilegedCaller(req) {
+  const role = String(req.user?.role || '').toLowerCase();
+  return role === 'admin' || role === 'staff';
+}
 
 /**
  * GET /api/rooms
- * List all rooms with optional search and status filter.
+ * List rooms with optional search and status filter.
  */
 const getAllRooms = async (req, res, next) => {
   try {
-    const { search, status } = req.query;
-    const rooms = await roomService.getAllRooms({ search, status });
+    const search = extractQueryString(req.query.search, 'search');
+    const status = extractQueryString(req.query.status, 'status', { maxLength: 30 });
+    const includeInternal = isPrivilegedCaller(req);
+
+    const rooms = await roomService.getAllRooms({ search, status, includeInternal });
 
     res.json({
       success: true,
@@ -22,7 +34,6 @@ const getAllRooms = async (req, res, next) => {
 
 /**
  * GET /api/rooms/stats/overview
- * Dashboard statistics for rooms.
  */
 const getRoomStats = async (_req, res, next) => {
   try {
@@ -39,12 +50,13 @@ const getRoomStats = async (_req, res, next) => {
 
 /**
  * GET /api/rooms/availability/check
- * Check availability across all rooms for a date range.
  */
 const checkAllRoomsAvailability = async (req, res, next) => {
   try {
-    const { checkIn, checkOut } = req.query;
-    const availability = await roomService.checkAllRoomsAvailability(checkIn, checkOut);
+    const checkIn = extractQueryString(req.query.checkIn, 'checkIn', { maxLength: 20 });
+    const checkOut = extractQueryString(req.query.checkOut, 'checkOut', { maxLength: 20 });
+    const includeInternal = isPrivilegedCaller(req);
+    const availability = await roomService.checkAllRoomsAvailability(checkIn, checkOut, { includeInternal });
 
     res.json({
       success: true,
@@ -57,12 +69,13 @@ const checkAllRoomsAvailability = async (req, res, next) => {
 
 /**
  * GET /api/rooms/:id
- * Get a single room by ID.
  */
 const getRoomById = async (req, res, next) => {
   try {
     const roomId = parsePositiveIntId(req.params.id, 'room ID');
-    const room = await roomService.getRoomById(roomId);
+    const room = await roomService.getRoomById(roomId, {
+      includeInternal: isPrivilegedCaller(req),
+    });
 
     res.json({
       success: true,
@@ -75,7 +88,6 @@ const getRoomById = async (req, res, next) => {
 
 /**
  * POST /api/rooms
- * Create a new room.
  */
 const createRoom = async (req, res, next) => {
   try {
@@ -93,7 +105,6 @@ const createRoom = async (req, res, next) => {
 
 /**
  * PUT /api/rooms/:id
- * Update a room.
  */
 const updateRoom = async (req, res, next) => {
   try {
@@ -112,7 +123,6 @@ const updateRoom = async (req, res, next) => {
 
 /**
  * PATCH /api/rooms/:id/status
- * Update room status.
  */
 const updateRoomStatus = async (req, res, next) => {
   try {
@@ -131,12 +141,12 @@ const updateRoomStatus = async (req, res, next) => {
 
 /**
  * GET /api/rooms/:id/availability
- * Check room availability for a specific date range.
  */
 const checkRoomAvailability = async (req, res, next) => {
   try {
     const roomId = parsePositiveIntId(req.params.id, 'room ID');
-    const { checkIn, checkOut } = req.query;
+    const checkIn = extractQueryString(req.query.checkIn, 'checkIn', { maxLength: 20 });
+    const checkOut = extractQueryString(req.query.checkOut, 'checkOut', { maxLength: 20 });
 
     if (!checkIn || !checkOut) {
       return res.status(400).json({
@@ -152,7 +162,7 @@ const checkRoomAvailability = async (req, res, next) => {
       });
     }
 
-    if (new Date(checkOut) <= new Date(checkIn)) {
+    if (checkOut <= checkIn) {
       return res.status(400).json({
         success: false,
         message: 'checkOut must be after checkIn.',

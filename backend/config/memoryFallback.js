@@ -16,7 +16,7 @@ const memoryStore = {
       name: 'Uva Valley View Room',
       description: 'Panoramic views overlooking the misty valley with traditional hand-crafted furniture.',
       type: 'Deluxe',
-      price_per_night: '120.00',
+      price_per_night: '38000.00',
       capacity: 2,
       size_sqm: '22.0',
       amenities: ['Four-poster bed', 'Balcony', 'Valley view'],
@@ -32,7 +32,7 @@ const memoryStore = {
       name: 'Bridal Suite, Uva Valley',
       description: 'Luxury suite featuring an artisan canopy bed, freestanding deep-soaking bathtub, and kitchenette.',
       type: 'Suite',
-      price_per_night: '125.00',
+      price_per_night: '45000.00',
       capacity: 2,
       size_sqm: '35.0',
       amenities: ['Canopy bed', 'Kitchen', 'Bathtub', 'Balcony'],
@@ -48,7 +48,7 @@ const memoryStore = {
       name: 'Indian Ocean View Room',
       description: 'Elevated vantage point offering endless horizon vistas, rainfall shower, and teak private terrace.',
       type: 'Ocean View',
-      price_per_night: '125.00',
+      price_per_night: '42000.00',
       capacity: 2,
       size_sqm: '35.0',
       amenities: ['Four-poster bed', 'Shower', 'Balcony'],
@@ -263,24 +263,6 @@ const memoryStore = {
   nextProfileId: 8,
   bookingRefSeq: 1048,
 };
-
-// Check if PostgreSQL is available
-async function checkPostgres() {
-  if (isPostgresAttempted) return isConnectedToPostgres;
-  isPostgresAttempted = true;
-  try {
-    const res = await pgPool.query('SELECT 1');
-    if (res) {
-      isConnectedToPostgres = true;
-      console.log('[Database] PostgreSQL connection verified on localhost:5432');
-    }
-  } catch (err) {
-    isConnectedToPostgres = false;
-    console.log('[Database] Notice: PostgreSQL is not reachable on port 5432.');
-    console.log('[Database] Activating integrated Local Memory DB mode with resort seed data.');
-  }
-  return isConnectedToPostgres;
-}
 
 // In-memory query executor mimicking PostgreSQL query results
 function executeMemoryQuery(text, params = []) {
@@ -683,8 +665,8 @@ function executeMemoryQuery(text, params = []) {
     return { rows: prof ? [{ ...prof }] : [] };
   }
 
-  // Find user by email (supports optional AND id != $2 for duplicate checks)
-  if (/FROM users(?:\s+u)?.*WHERE.*(?:email|LOWER\((?:u\.)?email\))/i.test(normalized)) {
+  // Find user by email (supports optional AND id != $2 for duplicate checks; excludes list LIKE searches)
+  if (/FROM users(?:\s+u)?.*WHERE.*(?:email|LOWER\((?:u\.)?email\))/i.test(normalized) && !/\bLIKE\b/i.test(normalized)) {
     const emailToFind = (params[0] || '').toLowerCase().trim();
     const excludeId = normalized.includes('id != $2') ? parseInt(params[1], 10) : null;
     const user = memoryStore.users.find(
@@ -697,6 +679,7 @@ function executeMemoryQuery(text, params = []) {
       rows: [
         {
           ...user,
+          email_verified: user.email_verified !== undefined ? Boolean(user.email_verified) : true,
           token_version: user.token_version ?? 0,
           password_changed_at: user.password_changed_at ?? null,
           role_name: role ? role.name : 'guest',
@@ -722,6 +705,7 @@ function executeMemoryQuery(text, params = []) {
       rows: [
         {
           ...user,
+          email_verified: user.email_verified !== undefined ? Boolean(user.email_verified) : true,
           token_version: user.token_version ?? 0,
           password_changed_at: user.password_changed_at ?? null,
           role_name: role ? role.name : 'guest',
@@ -753,6 +737,7 @@ function executeMemoryQuery(text, params = []) {
       password_hash,
       role_id: parseInt(role_id, 10),
       is_active: is_active !== undefined ? Boolean(is_active) : true,
+      email_verified: normalized.includes('email_verified, email_verified_at') ? true : false,
       token_version: 0,
       password_changed_at: null,
       last_login_at: null,

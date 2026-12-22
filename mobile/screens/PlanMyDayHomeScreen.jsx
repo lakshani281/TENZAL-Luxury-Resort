@@ -10,6 +10,8 @@ import {
   Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import BottomNavigation from '../components/BottomNavigation';
+import { COLORS, SERIF_FONT } from '../theme/tokens';
 
 export default function PlanMyDayHomeScreen({ navigation, onNavigateToForm, onBack, onTabPress }) {
   const handlePressCreatePlan = () => {
@@ -28,14 +30,6 @@ export default function PlanMyDayHomeScreen({ navigation, onNavigateToForm, onBa
     }
   };
 
-  const handleTab = (tabName) => {
-    if (onTabPress) {
-      onTabPress(tabName);
-    } else if (navigation && navigation.navigate) {
-      navigation.navigate(tabName);
-    }
-  };
-
   return (
     <View style={styles.container}>
       <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
@@ -48,19 +42,17 @@ export default function PlanMyDayHomeScreen({ navigation, onNavigateToForm, onBa
       >
         <View style={styles.overlay}>
           <SafeAreaView style={styles.safeArea}>
-            {/* Top Back Button */}
             <View style={styles.header}>
               <TouchableOpacity style={styles.backButton} activeOpacity={0.7} onPress={handleBack}>
-                <Ionicons name="arrow-back" size={18} color="#000" />
+                <Ionicons name="arrow-back" size={18} color={COLORS.primaryDark} />
               </TouchableOpacity>
             </View>
 
-            {/* Bottom Content Area - Pushed to Bottom */}
             <View style={styles.contentContainer}>
               <Text style={styles.subtitle}>PERSONALISED BY YOU</Text>
-              <Text style={styles.title}>Your day,{"\n"}your way</Text>
+              <Text style={styles.title}>{'Your day,\nyour way'}</Text>
               <Text style={styles.description}>
-                Plan your perfect getaway.
+                Curate a bespoke Haputale highland itinerary tailored to your pace, budget, and interests.
               </Text>
 
               <TouchableOpacity
@@ -69,33 +61,11 @@ export default function PlanMyDayHomeScreen({ navigation, onNavigateToForm, onBa
                 onPress={handlePressCreatePlan}
               >
                 <Text style={styles.buttonText}>Create my plan</Text>
-                <Ionicons name="arrow-forward" size={16} color="#000" />
+                <Ionicons name="arrow-forward" size={16} color={COLORS.primaryDark} />
               </TouchableOpacity>
             </View>
 
-            {/* Bottom Navigation Bar */}
-            <View style={styles.bottomTab}>
-              <TouchableOpacity style={styles.tabItem} onPress={() => handleTab('Home')}>
-                <Ionicons name="home-outline" size={20} color="#718096" />
-                <Text style={styles.tabLabel}>Home</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.tabItem} onPress={() => handleTab('Rooms')}>
-                <Ionicons name="bed-outline" size={20} color="#718096" />
-                <Text style={styles.tabLabel}>Rooms</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.tabItem} onPress={() => handleTab('Explore')}>
-                <Ionicons name="compass-outline" size={20} color="#718096" />
-                <Text style={styles.tabLabel}>Explore</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.tabItem} onPress={() => handleTab('Plan')}>
-                <Ionicons name="compass" size={20} color="#1A365D" />
-                <Text style={[styles.tabLabel, styles.activeTabLabel]}>Plan</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.tabItem} onPress={() => handleTab('Profile')}>
-                <Ionicons name="person-outline" size={20} color="#718096" />
-                <Text style={styles.tabLabel}>Profile</Text>
-              </TouchableOpacity>
-            </View>
+            <BottomNavigation activeTab="Plan" onTabPress={onTabPress} />
           </SafeAreaView>
         </View>
       </ImageBackground>
@@ -119,7 +89,7 @@ const styles = StyleSheet.create({
   },
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.3)',
+    backgroundColor: 'rgba(18, 40, 48, 0.42)',
   },
   safeArea: {
     flex: 1,
@@ -129,10 +99,10 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'android' ? 35 : 15,
   },
   backButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(255, 255, 255, 0.9)',
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(255, 255, 255, 0.92)',
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -143,67 +113,41 @@ const styles = StyleSheet.create({
     paddingBottom: 30,
   },
   subtitle: {
-    color: '#E2E8F0',
+    color: '#D1FAE5',
     fontSize: 11,
     fontWeight: '700',
-    letterSpacing: 1.5,
-    marginBottom: 6,
+    letterSpacing: 1.8,
+    marginBottom: 8,
     textTransform: 'uppercase',
   },
   title: {
-    color: '#FFFFFF',
-    fontSize: 32,
-    fontWeight: '800',
-    lineHeight: 38,
-    marginBottom: 8,
+    color: COLORS.white,
+    fontSize: 34,
+    fontWeight: '700',
+    fontFamily: SERIF_FONT,
+    lineHeight: 40,
+    marginBottom: 10,
   },
   description: {
     color: '#E2E8F0',
     fontSize: 14,
-    fontWeight: '400',
-    marginBottom: 20,
+    lineHeight: 21,
+    marginBottom: 22,
   },
   createButton: {
-    backgroundColor: '#FFFFFF',
-    paddingVertical: 12,
-    paddingHorizontal: 20,
+    backgroundColor: COLORS.white,
+    paddingVertical: 13,
+    paddingHorizontal: 22,
     borderRadius: 25,
     flexDirection: 'row',
     alignItems: 'center',
     alignSelf: 'flex-start',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 3.84,
-    elevation: 5,
+    elevation: 4,
   },
   buttonText: {
-    color: '#000000',
+    color: COLORS.primaryDark,
     fontSize: 14,
-    fontWeight: '600',
+    fontWeight: '700',
     marginRight: 8,
-  },
-  bottomTab: {
-    flexDirection: 'row',
-    backgroundColor: 'rgba(255, 255, 255, 0.98)',
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderTopWidth: 1,
-    borderTopColor: '#E2E8F0',
-    justifyContent: 'space-around',
-    alignItems: 'center',
-  },
-  tabItem: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  tabLabel: {
-    fontSize: 10,
-    color: '#718096',
-    marginTop: 3,
-  },
-  activeTabLabel: {
-    color: '#1A365D',
-    fontWeight: 'bold',
   },
 });

@@ -8,6 +8,12 @@ const {
 
 const VALID_STATUSES = ['active', 'inactive', 'maintenance'];
 
+function isValidRoomNumber(value) {
+  if (typeof value !== 'string' && typeof value !== 'number') return false;
+  const trimmed = String(value).trim();
+  return trimmed.length >= 1 && trimmed.length <= 10;
+}
+
 /**
  * Validate room creation payload.
  */
@@ -16,10 +22,10 @@ const validateCreateRoom = (req, _res, next) => {
     return next(new AppError('Request body must be a JSON object.', 400));
   }
 
-  const { room_number, name, price_per_night } = req.body;
+  const { room_number, name, price_per_night, type, description, notes } = req.body;
   const errors = [];
 
-  if (!room_number || !room_number.toString().trim() || room_number.toString().trim().length > 10) {
+  if (room_number === undefined || room_number === null || !isValidRoomNumber(room_number)) {
     errors.push('Room number is required (1 to 10 characters).');
   }
 
@@ -27,9 +33,27 @@ const validateCreateRoom = (req, _res, next) => {
     errors.push('Room name is required (2 to 100 characters).');
   }
 
+  if (type !== undefined && type !== null) {
+    if (typeof type !== 'string' || type.trim().length === 0 || type.trim().length > 50) {
+      errors.push('Room type must be a non-empty string up to 50 characters.');
+    }
+  }
+
+  if (description !== undefined && description !== null) {
+    if (typeof description !== 'string' || description.length > 2000) {
+      errors.push('Room description must be a string up to 2000 characters.');
+    }
+  }
+
+  if (notes !== undefined && notes !== null) {
+    if (typeof notes !== 'string' || notes.length > 1000) {
+      errors.push('Room notes must be a string up to 1000 characters.');
+    }
+  }
+
   if (price_per_night === undefined || price_per_night === null) {
     errors.push('Price per night is required.');
-  } else if (!isStrictPositiveNumber(price_per_night, { max: 1000000 })) {
+  } else if (!isStrictPositiveNumber(price_per_night, { max: 10000000 })) {
     errors.push('Price per night must be a positive number.');
   }
 
@@ -56,13 +80,19 @@ const validateCreateRoom = (req, _res, next) => {
   }
 
   if (req.body.amenities !== undefined && req.body.amenities !== null) {
-    if (!Array.isArray(req.body.amenities) || !req.body.amenities.every((a) => typeof a === 'string')) {
-      errors.push('Amenities must be an array of strings.');
+    if (
+      !Array.isArray(req.body.amenities) ||
+      req.body.amenities.length > 30 ||
+      !req.body.amenities.every((a) => typeof a === 'string' && a.trim().length > 0 && a.length <= 100)
+    ) {
+      errors.push('Amenities must be an array of up to 30 non-empty strings.');
     }
   }
 
   if (errors.length > 0) {
-    return next(new AppError(errors.join(' '), 400));
+    const err = new AppError(errors.join(' '), 400);
+    err.errors = errors;
+    return next(err);
   }
 
   next();
@@ -79,7 +109,7 @@ const validateUpdateRoom = (req, _res, next) => {
   const errors = [];
 
   if (req.body.room_number !== undefined) {
-    if (!req.body.room_number.toString().trim() || req.body.room_number.toString().trim().length > 10) {
+    if (!isValidRoomNumber(req.body.room_number)) {
       errors.push('Room number must be between 1 and 10 characters.');
     }
   }
@@ -90,8 +120,26 @@ const validateUpdateRoom = (req, _res, next) => {
     }
   }
 
+  if (req.body.type !== undefined && req.body.type !== null) {
+    if (typeof req.body.type !== 'string' || req.body.type.trim().length === 0 || req.body.type.trim().length > 50) {
+      errors.push('Room type must be a non-empty string up to 50 characters.');
+    }
+  }
+
+  if (req.body.description !== undefined && req.body.description !== null) {
+    if (typeof req.body.description !== 'string' || req.body.description.length > 2000) {
+      errors.push('Room description must be a string up to 2000 characters.');
+    }
+  }
+
+  if (req.body.notes !== undefined && req.body.notes !== null) {
+    if (typeof req.body.notes !== 'string' || req.body.notes.length > 1000) {
+      errors.push('Room notes must be a string up to 1000 characters.');
+    }
+  }
+
   if (req.body.price_per_night !== undefined) {
-    if (!isStrictPositiveNumber(req.body.price_per_night, { max: 1000000 })) {
+    if (!isStrictPositiveNumber(req.body.price_per_night, { max: 10000000 })) {
       errors.push('Price per night must be a positive number.');
     }
   }
@@ -119,13 +167,19 @@ const validateUpdateRoom = (req, _res, next) => {
   }
 
   if (req.body.amenities !== undefined && req.body.amenities !== null) {
-    if (!Array.isArray(req.body.amenities) || !req.body.amenities.every((a) => typeof a === 'string')) {
-      errors.push('Amenities must be an array of strings.');
+    if (
+      !Array.isArray(req.body.amenities) ||
+      req.body.amenities.length > 30 ||
+      !req.body.amenities.every((a) => typeof a === 'string' && a.trim().length > 0 && a.length <= 100)
+    ) {
+      errors.push('Amenities must be an array of up to 30 non-empty strings.');
     }
   }
 
   if (errors.length > 0) {
-    return next(new AppError(errors.join(' '), 400));
+    const err = new AppError(errors.join(' '), 400);
+    err.errors = errors;
+    return next(err);
   }
 
   next();

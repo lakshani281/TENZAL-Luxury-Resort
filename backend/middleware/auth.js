@@ -1,22 +1,35 @@
 /**
  * Authentication and Authorization Middleware
  * TENZAL Luxury Resort - User Management & Security Module
- * Student ID: 22CIS0274
  */
 
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const db = require('../config/db');
+const { isProductionHardened } = require('../config/envConfig');
+const { createRateLimiter } = require('./rateLimiter');
+
+const MIN_PRODUCTION_JWT_SECRET_BYTES = 32;
+const JWT_ALGORITHM = 'HS256';
+const JWT_ISSUER = (process.env.JWT_ISSUER || 'tenzal-luxury-resort-api').trim();
+const JWT_AUDIENCE = (process.env.JWT_AUDIENCE || 'tenzal-clients').trim();
 
 function resolveJwtSecret(env = process.env) {
   const secret = (env.JWT_SECRET || '').trim();
+  const hardened = isProductionHardened(env);
+
   if (secret !== '') {
+    if (hardened && Buffer.byteLength(secret, 'utf8') < MIN_PRODUCTION_JWT_SECRET_BYTES) {
+      throw new Error(
+        `Weak JWT_SECRET configuration in production. JWT_SECRET must be at least ${MIN_PRODUCTION_JWT_SECRET_BYTES} bytes long.`
+      );
+    }
     return secret;
   }
 
-  if (env.NODE_ENV === 'production') {
+  if (hardened) {
     throw new Error(
-      'Missing required JWT_SECRET configuration in production. Set a strong JWT_SECRET environment variable.'
+      'Missing required JWT_SECRET configuration in production. Set a strong JWT_SECRET environment variable (minimum 32 bytes).'
     );
   }
 
@@ -28,9 +41,17 @@ function resolveJwtSecret(env = process.env) {
 
 const JWT_SECRET = resolveJwtSecret();
 
+function verifyAccessToken(token) {
+  return jwt.verify(token, JWT_SECRET, {
+    algorithms: [JWT_ALGORITHM],
+    issuer: JWT_ISSUER,
+    audience: JWT_AUDIENCE,
+  });
+}
+
 /**
  * Authenticate incoming requests via Bearer JWT token.
- * Attaches decoded user object and database profile info to req.user.
+ * Attaches decoded user object and live database profile info to req.user.
  */
 async function authenticate(req, res, next) {
   try {
@@ -52,7 +73,7 @@ async function authenticate(req, res, next) {
 
     let decoded;
     try {
-      decoded = jwt.verify(token, JWT_SECRET);
+      decoded = verifyAccessToken(token);
     } catch (err) {
       if (err.name === 'TokenExpiredError') {
         return res.status(401).json({
@@ -71,7 +92,7 @@ async function authenticate(req, res, next) {
     // Verify user exists, is active, and token has not been revoked
     const userResult = await db.query(
       `SELECT u.id, u.name, u.email, u.role_id, u.is_active,
-              u.token_version, u.password_changed_at, r.name AS role
+              u.token_version, u.password_changed_at, u.email_verified, r.name AS role
        FROM users u
        JOIN roles r ON u.role_id = r.id
        WHERE u.id = $1`,
@@ -96,7 +117,7 @@ async function authenticate(req, res, next) {
       });
     }
 
-    // Validate token_version revocation (authoritative clock-independent mechanism for current tokens)
+    // Validate token_version revocation (authoritative clock-independent mechanism)
     const currentTokenVersion = Number(user.token_version ?? 0);
     const hasTokenVersionClaim = decoded.token_version !== undefined && decoded.token_version !== null;
     if (
@@ -110,10 +131,7 @@ async function authenticate(req, res, next) {
       });
     }
 
-    // Backward-compatible fallback for legacy tokens issued without a token_version claim:
-    // reject legacy tokens issued strictly before password_changed_at.
-    // Current tokens carrying a matching token_version are validated authoritatively above
-    // so PostgreSQL vs Node.js clock skew never falsely rejects a newly issued post-change token.
+    // Backward-compatible fallback for legacy tokens without a token_version claim
     if (!hasTokenVersionClaim && user.password_changed_at && typeof decoded.iat === 'number') {
       const changedAtSec = Math.floor(new Date(user.password_changed_at).getTime() / 1000);
       if (!Number.isNaN(changedAtSec) && decoded.iat < changedAtSec) {
@@ -125,7 +143,6 @@ async function authenticate(req, res, next) {
       }
     }
 
-    // Attach sanitized user information
     req.user = {
       id: user.id,
       name: user.name,
@@ -133,6 +150,7 @@ async function authenticate(req, res, next) {
       role: user.role,
       role_id: user.role_id,
       token_version: currentTokenVersion,
+      email_verified: user.email_verified !== undefined ? Boolean(user.email_verified) : false,
     };
 
     next();
@@ -142,8 +160,21 @@ async function authenticate(req, res, next) {
 }
 
 /**
- * Authorize requests based on required role(s).
- * Usage: router.use(authenticate, authorize('admin', 'staff'))
+ * Optional authentication for public catalog endpoints that adapt response visibility
+ * for authenticated admin/staff callers without failing public requests.
+ * Rejects malformed/invalid tokens if an Authorization header IS provided.
+ */
+function optionalAuthenticate(req, res, next) {
+  const authHeader = req.headers.authorization;
+  if (!authHeader) {
+    req.user = null;
+    return next();
+  }
+  return authenticate(req, res, next);
+}
+
+/**
+ * Authorize requests based on explicit allowlist of required role(s).
  */
 function authorize(...allowedRoles) {
   return (req, res, next) => {
@@ -168,55 +199,16 @@ function authorize(...allowedRoles) {
   };
 }
 
-/**
- * Lightweight in-memory rate limiter to protect auth endpoints against brute force attacks.
- */
-function createRateLimiter({ windowMs = 15 * 60 * 1000, maxRequests = 10, message = 'Too many requests' } = {}) {
-  const requests = new Map();
-
-  // Periodically clean expired entries; unref() prevents the timer from blocking process exit
-  const cleanupTimer = setInterval(() => {
-    const now = Date.now();
-    for (const [ip, data] of requests.entries()) {
-      if (now - data.startTime > windowMs) {
-        requests.delete(ip);
-      }
-    }
-  }, windowMs);
-  if (cleanupTimer && typeof cleanupTimer.unref === 'function') {
-    cleanupTimer.unref();
-  }
-
-  return (req, res, next) => {
-    const ip = req.ip || req.socket?.remoteAddress || 'unknown';
-    const now = Date.now();
-    const entry = requests.get(ip) || { count: 0, startTime: now };
-
-    if (now - entry.startTime > windowMs) {
-      entry.count = 1;
-      entry.startTime = now;
-    } else {
-      entry.count += 1;
-    }
-
-    requests.set(ip, entry);
-
-    if (entry.count > maxRequests) {
-      return res.status(429).json({
-        success: false,
-        message: `${message}. Please try again later.`,
-        retryAfterMs: windowMs - (now - entry.startTime),
-      });
-    }
-
-    next();
-  };
-}
-
 module.exports = {
   authenticate,
+  optionalAuthenticate,
   authorize,
   createRateLimiter,
   resolveJwtSecret,
+  verifyAccessToken,
   JWT_SECRET,
+  JWT_ALGORITHM,
+  JWT_ISSUER,
+  JWT_AUDIENCE,
+  MIN_PRODUCTION_JWT_SECRET_BYTES,
 };

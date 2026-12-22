@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * TENZAL Luxury Resort - Food Ordering Module (Student ID: 22CIS0328)
+ * TENZAL Luxury Resort — In-Room Dining Module
  * Service: Local Order Receipt Storage Adapter
  * File: mobile/services/orderStorage.js
  * =============================================================================

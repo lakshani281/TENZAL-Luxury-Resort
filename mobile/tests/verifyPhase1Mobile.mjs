@@ -227,6 +227,73 @@ assert(
   'FoodMenuScreen removes dev seed email from login input placeholder'
 );
 
+console.log('\n--- 7. Complete Project Integration, Security & Luxury UI Verification ---');
+const apiConfigSrc = readMobile('services/apiConfig.js');
+const bottomNavSrc = readMobile('components/BottomNavigation.js');
+const destListSrc = readMobile('screens/DestinationListScreen.js');
+const planSummarySrc = readMobile('screens/PlanMyDaySummaryScreen.jsx');
+const aboutSrc = readMobile('screens/AboutUsScreen.jsx');
+const myBookingsSrc = readMobile('screens/MyBookingsScreen.jsx');
+const forgotSrc = readMobile('screens/ForgotPasswordScreen.jsx');
+const resetSrc = readMobile('screens/ResetPasswordScreen.jsx');
+const roomsScreenSrc = readMobile('screens/RoomsScreen.jsx');
+const planHomeSrc = readMobile('screens/PlanMyDayHomeScreen.jsx');
+
+assert(
+  apiConfigSrc.includes('EXPO_PUBLIC_API_URL') &&
+    !foodSrc.includes('const DELIVERY_ROOMS =') &&
+    foodSrc.includes('getMyDeliveryRooms('),
+  'Mobile uses EXPO_PUBLIC_API_URL and stay-verified dynamic delivery rooms (zero hardcoded Room 3/4/5)'
+);
+assert(
+  !bottomNavSrc.includes('♙') &&
+    bottomNavSrc.includes('Ionicons') &&
+    foodSrc.includes('<BottomNavigation') &&
+    planHomeSrc.includes('<BottomNavigation'),
+  'Unified Ionicons BottomNavigation replaces raw Unicode chess pawn and duplicate inline nav bars'
+);
+assert(
+  appSrc.includes('SafeAreaProvider') &&
+    appSrc.includes('BackHandler') &&
+    appSrc.includes('isRestoring') &&
+    appSrc.includes('MyBookingsScreen') &&
+    appSrc.includes('AboutUsScreen') &&
+    appSrc.includes('ForgotPasswordScreen') &&
+    appSrc.includes('ResetPasswordScreen'),
+  'App.js provides SafeAreaProvider, Android BackHandler, restoration splash, MyBookings, AboutUs, and password recovery'
+);
+assert(
+  destListSrc.includes('getDestinations(') &&
+    planSummarySrc.includes('generateDayPlan(') &&
+    planSummarySrc.includes('saveDayPlan(') &&
+    aboutSrc.includes('getAboutUs(') &&
+    myBookingsSrc.includes('getMyBookings(') &&
+    myBookingsSrc.includes('cancelBooking(') &&
+    forgotSrc.includes('forgotPassword(') &&
+    resetSrc.includes('resetPassword('),
+  'Destinations, Plan My Day, About Us, My Bookings, and Password Recovery are wired to real backend APIs'
+);
+
+const demoCopyFiles = sourceFiles.filter((f) => {
+  const txt = fs.readFileSync(f, 'utf8');
+  return (
+    txt.includes('Student ID:') ||
+    txt.includes('Culinary Simulation') ||
+    txt.includes('DEMO PRICE') ||
+    txt.includes('Demo estimate') ||
+    txt.includes('(Demo Est.)')
+  );
+});
+assert(
+  demoCopyFiles.length === 0,
+  'Zero academic Student ID or DEMO PRICE / Culinary Simulation strings remain in guest-facing mobile code',
+  demoCopyFiles.join(', ')
+);
+assert(
+  roomsScreenSrc.includes('formatLkr(') && !roomsScreenSrc.includes('${Number(room.price_per_night'),
+  'RoomsScreen uses consistent LKR currency formatting'
+);
+
 console.log('\n=====================================================');
 console.log(` P1-06 MOBILE SUMMARY: ${passed} PASSED, ${failed} FAILED`);
 console.log('=====================================================');

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import Header from '../components/layout/Header';
 import Modal from '../components/common/Modal';
 import { useToast } from '../components/common/Toast';
@@ -11,7 +11,7 @@ import {
   UserX,
   Edit2,
   Shield,
-  ChevronDown,
+  Trash2,
   Eye,
   EyeOff,
   AlertCircle,
@@ -20,24 +20,22 @@ import {
 
 export default function StaffRolesPage() {
   const { user: currentUser } = useAuth();
-  const toastContext = useToast();
-  const addToast = toastContext?.addToast || toastContext?.showToast || (() => {});
+  const { addToast } = useToast();
 
   const [staffList, setStaffList] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeTab, setActiveTab] = useState('All'); // 'All', 'Active', 'Inactive'
-  const [statusFilter, setStatusFilter] = useState('all');
+  const [activeTab, setActiveTab] = useState('All'); // 'All' | 'Active' | 'Inactive'
 
   // Modals state
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
+  const [deletingStaff, setDeletingStaff] = useState(null);
   const [selectedStaff, setSelectedStaff] = useState(null);
   const [showNewPassword, setShowNewPassword] = useState(false);
 
-  // Form states (never pre-populate hardcoded default passwords)
   const [addForm, setAddForm] = useState({
     name: '',
     email: '',
@@ -56,13 +54,11 @@ export default function StaffRolesPage() {
   const [selectedRole, setSelectedRole] = useState('staff');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Load staff records from API
-  const loadStaff = async () => {
+  const loadStaff = useCallback(async () => {
     setIsLoading(true);
     setError(null);
     try {
       const data = await userApi.getAllUsers();
-      // Filter for staff & admin members
       const staffMembers = (Array.isArray(data) ? data : []).filter(
         (u) => u.role === 'admin' || u.role === 'staff'
       );
@@ -74,24 +70,17 @@ export default function StaffRolesPage() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [addToast]);
 
   useEffect(() => {
     loadStaff();
-  }, []);
+  }, [loadStaff]);
 
-  // Filtered list
   const filteredStaff = useMemo(() => {
     return staffList.filter((s) => {
-      // Tab filter
       if (activeTab === 'Active' && !s.is_active) return false;
-      if (activeTab === 'Draft' && s.is_active) return false;
+      if (activeTab === 'Inactive' && s.is_active) return false;
 
-      // Status dropdown filter
-      if (statusFilter === 'active' && !s.is_active) return false;
-      if (statusFilter === 'inactive' && s.is_active) return false;
-
-      // Search query
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         return (
@@ -102,9 +91,8 @@ export default function StaffRolesPage() {
       }
       return true;
     });
-  }, [staffList, activeTab, statusFilter, searchQuery]);
+  }, [staffList, activeTab, searchQuery]);
 
-  // Handle Add Staff
   const handleAddStaff = async (e) => {
     e.preventDefault();
     if (
@@ -140,7 +128,6 @@ export default function StaffRolesPage() {
     }
   };
 
-  // Open Edit Modal
   const openEditModal = (staff) => {
     setSelectedStaff(staff);
     setEditForm({
@@ -157,7 +144,14 @@ export default function StaffRolesPage() {
     if (!selectedStaff) return;
     setIsSubmitting(true);
     try {
-      await userApi.updateUser(selectedStaff.id, editForm);
+      const payload = {
+        name: editForm.name,
+        phone: editForm.phone,
+      };
+      if (selectedStaff.id !== currentUser?.id) {
+        payload.email = editForm.email;
+      }
+      await userApi.updateUser(selectedStaff.id, payload);
       addToast(`Staff details for ${editForm.name} updated.`, 'success');
       setIsEditModalOpen(false);
       loadStaff();
@@ -168,8 +162,11 @@ export default function StaffRolesPage() {
     }
   };
 
-  // Open Role Modal
   const openRoleModal = (staff) => {
+    if (staff.id === currentUser?.id) {
+      addToast('You cannot change your own administrative role.', 'warning');
+      return;
+    }
     setSelectedStaff(staff);
     setSelectedRole(staff.role);
     setIsRoleModalOpen(true);
@@ -177,6 +174,10 @@ export default function StaffRolesPage() {
 
   const handleUpdateRole = async () => {
     if (!selectedStaff) return;
+    if (selectedStaff.id === currentUser?.id) {
+      addToast('You cannot change your own role.', 'warning');
+      return;
+    }
     setIsSubmitting(true);
     try {
       await userApi.updateUserRole(selectedStaff.id, selectedRole);
@@ -190,7 +191,6 @@ export default function StaffRolesPage() {
     }
   };
 
-  // Toggle Activate / Deactivate
   const handleToggleStatus = async (staff) => {
     if (staff.id === currentUser?.id) {
       addToast('You cannot deactivate your own account.', 'warning');
@@ -209,6 +209,21 @@ export default function StaffRolesPage() {
     }
   };
 
+  const handleConfirmDelete = async () => {
+    if (!deletingStaff) return;
+    setIsSubmitting(true);
+    try {
+      await userApi.deleteUser(deletingStaff.id);
+      addToast(`Staff account "${deletingStaff.name}" deleted.`, 'success');
+      setDeletingStaff(null);
+      loadStaff();
+    } catch (err) {
+      addToast(err.message || 'Failed to delete staff account.', 'error');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   const formatLastActive = (staff) => {
     if (staff.last_login_at) {
       const d = new Date(staff.last_login_at);
@@ -223,18 +238,18 @@ export default function StaffRolesPage() {
     <div>
       <Header
         title="Staff & Roles"
-        subtitle="Control access for authorized resort staff"
+        subtitle="Control access and privileges for authorized resort personnel"
         searchPlaceholder="Search staff & roles..."
         onSearchChange={setSearchQuery}
       />
 
-      {/* Action Bar (Filters + Add Button - Matches Video Frame 064s) */}
+      {/* Action Bar */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 mb-6">
-        {/* Left: Tab filters */}
         <div className="inline-flex p-1 bg-gray-100 rounded-2xl border border-gray-200/80">
-          {['All', 'Active', 'Draft'].map((tab) => (
+          {['All', 'Active', 'Inactive'].map((tab) => (
             <button
               key={tab}
+              type="button"
               onClick={() => setActiveTab(tab)}
               className={`px-4 py-1.5 text-xs font-semibold rounded-xl transition-all cursor-pointer ${
                 activeTab === tab
@@ -242,25 +257,20 @@ export default function StaffRolesPage() {
                   : 'text-gray-600 hover:text-gray-900'
               }`}
             >
-              {tab === 'Draft' ? 'Draft' : tab}
+              {tab}
             </button>
           ))}
         </div>
 
-        {/* Right: Status Dropdown & Add Button */}
         <div className="flex items-center gap-3">
-          <div className="relative">
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="appearance-none pl-4 pr-9 py-2 bg-white text-xs font-medium text-gray-700 rounded-xl border border-gray-200 shadow-2xs focus:outline-hidden focus:ring-2 focus:ring-[#275965]/20 cursor-pointer"
-            >
-              <option value="all">All statuses</option>
-              <option value="active">Active</option>
-              <option value="inactive">Inactive / Draft</option>
-            </select>
-            <ChevronDown className="w-3.5 h-3.5 text-gray-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          </div>
+          <button
+            type="button"
+            onClick={loadStaff}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-gray-200 text-xs font-semibold text-gray-700 rounded-xl hover:bg-gray-50 cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Refresh
+          </button>
 
           <button
             type="button"
@@ -268,7 +278,7 @@ export default function StaffRolesPage() {
             className="flex items-center gap-2 px-4 py-2 bg-[#275965] hover:bg-[#1e4852] text-white text-xs font-medium rounded-xl shadow-xs transition-all cursor-pointer shrink-0"
           >
             <Plus className="w-4 h-4" />
-            <span>+ Add Staff Account</span>
+            <span>Add Staff Account</span>
           </button>
         </div>
       </div>
@@ -339,7 +349,6 @@ export default function StaffRolesPage() {
                       key={staff.id}
                       className="hover:bg-gray-50/60 transition-colors group text-gray-800"
                     >
-                      {/* Staff Member */}
                       <td className="py-4 px-6 font-medium">
                         <div className="flex items-center gap-3">
                           <div className="w-8 h-8 rounded-full bg-[#e8ded7] text-[#553826] font-semibold flex items-center justify-center text-xs shrink-0 shadow-2xs">
@@ -358,12 +367,10 @@ export default function StaffRolesPage() {
                         </div>
                       </td>
 
-                      {/* Email */}
                       <td className="py-4 px-6 text-gray-600 font-mono text-[11px]">
                         {staff.email}
                       </td>
 
-                      {/* Role */}
                       <td className="py-4 px-6">
                         <span
                           className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium ${
@@ -379,37 +386,36 @@ export default function StaffRolesPage() {
                         </span>
                       </td>
 
-                      {/* Last Active */}
                       <td className="py-4 px-6 text-gray-600 font-medium">
                         {formatLastActive(staff)}
                       </td>
 
-                      {/* Account Status Badge */}
                       <td className="py-4 px-6">
                         {staff.is_active ? (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/70">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                             Active
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200/70">
-                            <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+                            <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
                             Inactive
                           </span>
                         )}
                       </td>
 
-                      {/* Actions */}
                       <td className="py-4 px-6 text-right">
-                        <div className="flex items-center justify-end gap-2">
-                          <button
-                            type="button"
-                            onClick={() => openRoleModal(staff)}
-                            className="p-1.5 text-gray-500 hover:text-[#275965] hover:bg-teal-50 rounded-lg transition-colors cursor-pointer"
-                            title="Change Role"
-                          >
-                            <Shield className="w-4 h-4" />
-                          </button>
+                        <div className="flex items-center justify-end gap-1.5">
+                          {!isCurrentUser && (
+                            <button
+                              type="button"
+                              onClick={() => openRoleModal(staff)}
+                              className="p-1.5 text-gray-500 hover:text-[#275965] hover:bg-teal-50 rounded-lg transition-colors cursor-pointer"
+                              title="Change Role"
+                            >
+                              <Shield className="w-4 h-4" />
+                            </button>
+                          )}
 
                           <button
                             type="button"
@@ -421,18 +427,29 @@ export default function StaffRolesPage() {
                           </button>
 
                           {!isCurrentUser && (
-                            <button
-                              type="button"
-                              onClick={() => handleToggleStatus(staff)}
-                              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                                staff.is_active
-                                  ? 'text-gray-400 hover:text-rose-600 hover:bg-rose-50'
-                                  : 'text-gray-400 hover:text-emerald-600 hover:bg-emerald-50'
-                              }`}
-                              title={staff.is_active ? 'Deactivate Account' : 'Activate Account'}
-                            >
-                              {staff.is_active ? <UserX className="w-4 h-4" /> : <UserCheck className="w-4 h-4" />}
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleStatus(staff)}
+                                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                                  staff.is_active
+                                    ? 'text-gray-400 hover:text-rose-600 hover:bg-rose-50'
+                                    : 'text-gray-400 hover:text-emerald-600 hover:bg-emerald-50'
+                                }`}
+                                title={staff.is_active ? 'Deactivate Account' : 'Activate Account'}
+                              >
+                                {staff.is_active ? <UserX className="w-4 h-4" /> : <UserCheck className="w-4 h-4" />}
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => setDeletingStaff(staff)}
+                                className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                title="Delete Account"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </>
                           )}
                         </div>
                       </td>
@@ -480,7 +497,7 @@ export default function StaffRolesPage() {
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-gray-700 mb-1">
                 Role Permission *
@@ -584,10 +601,16 @@ export default function StaffRolesPage() {
             <input
               type="email"
               required
+              disabled={selectedStaff?.id === currentUser?.id}
               value={editForm.email}
               onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
-              className="w-full px-3.5 py-2 text-sm bg-white rounded-xl border border-gray-200"
+              className="w-full px-3.5 py-2 text-sm bg-white rounded-xl border border-gray-200 disabled:bg-gray-50 disabled:text-gray-500"
             />
+            {selectedStaff?.id === currentUser?.id && (
+              <p className="text-[11px] text-gray-400 mt-1">
+                Active session email cannot be changed here.
+              </p>
+            )}
           </div>
 
           <div>
@@ -613,7 +636,7 @@ export default function StaffRolesPage() {
             <button
               type="submit"
               disabled={isSubmitting}
-              className="px-5 py-2 bg-[#275965] hover:bg-[#1e4852] text-white text-xs font-medium rounded-xl shadow-xs cursor-pointer"
+              className="px-5 py-2 bg-[#275965] hover:bg-[#1e4852] text-white text-xs font-medium rounded-xl shadow-xs cursor-pointer disabled:opacity-60"
             >
               {isSubmitting ? 'Saving...' : 'Save Changes'}
             </button>
@@ -642,7 +665,7 @@ export default function StaffRolesPage() {
               {
                 id: 'admin',
                 title: 'Administrator',
-                desc: 'Full administrative control over user accounts, security roles, financial rates, and resort configuration.',
+                desc: 'Full administrative control over user accounts, security roles, menu pricing, and resort configuration.',
               },
             ].map((roleOption) => (
               <label
@@ -681,9 +704,41 @@ export default function StaffRolesPage() {
               type="button"
               onClick={handleUpdateRole}
               disabled={isSubmitting}
-              className="px-5 py-2 bg-[#275965] hover:bg-[#1e4852] text-white text-xs font-medium rounded-xl shadow-xs cursor-pointer"
+              className="px-5 py-2 bg-[#275965] hover:bg-[#1e4852] text-white text-xs font-medium rounded-xl shadow-xs cursor-pointer disabled:opacity-60"
             >
               {isSubmitting ? 'Updating...' : 'Confirm Role'}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Delete Staff Confirmation Modal */}
+      <Modal
+        isOpen={Boolean(deletingStaff)}
+        onClose={() => setDeletingStaff(null)}
+        title="Delete Staff Account"
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4 text-sm text-gray-600">
+          <p>
+            Permanently remove staff account <strong>{deletingStaff?.name}</strong> ({deletingStaff?.email})?
+            Consider deactivating the account instead if you want to preserve direct audit attribution.
+          </p>
+          <div className="flex justify-end gap-2 pt-3 border-t border-gray-100">
+            <button
+              type="button"
+              onClick={() => setDeletingStaff(null)}
+              className="px-4 py-2 border border-gray-200 rounded-xl text-xs font-medium text-gray-600 hover:bg-gray-50 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleConfirmDelete}
+              disabled={isSubmitting}
+              className="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium rounded-xl cursor-pointer disabled:opacity-60"
+            >
+              {isSubmitting ? 'Deleting...' : 'Delete Account'}
             </button>
           </div>
         </div>

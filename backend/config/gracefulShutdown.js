@@ -26,6 +26,10 @@ function registerGracefulShutdown(server, db, options = {}) {
       forceTimer.unref();
     }
 
+    if (typeof server.closeIdleConnections === 'function') {
+      server.closeIdleConnections();
+    }
+
     server.close(async (serverErr) => {
       if (serverErr) {
         console.error('[Server] Error closing HTTP server:', serverErr.message);

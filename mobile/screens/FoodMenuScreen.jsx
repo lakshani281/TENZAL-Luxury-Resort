@@ -13,12 +13,15 @@ import {
   TextInput,
   ActivityIndicator,
   RefreshControl,
+  KeyboardAvoidingView,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import BottomNavigation from '../components/BottomNavigation';
 import {
   getCategories,
   getDailySpecials,
   getFoodItems,
+  getMyDeliveryRooms,
   createOrder,
   getOrderTrackingByCode,
   getBatchOrderTracking,
@@ -84,19 +87,10 @@ const STATUS_CONFIG = {
   },
 };
 
-// Approved Delivery Rooms (Strictly verified 3 rooms)
-const DELIVERY_ROOMS = [
-  { id: 'room-3', name: 'Uva Valley View Room — Room 3', short: 'Room 3' },
-  { id: 'room-4', name: 'Bridal Suite, Uva Valley — Room 4', short: 'Room 4' },
-  { id: 'room-5', name: 'Indian Ocean View Room — Room 5', short: 'Room 5' },
-];
-
-const CATEGORIES = ['All', 'Breakfast', 'Lunch', 'Dinner', 'Drinks'];
-
-export default function FoodMenuScreen({ navigation, onBack }) {
+export default function FoodMenuScreen({ navigation, onBack, onOpenRooms }) {
   const [selectedCategory, setSelectedCategory] = useState('All');
 
-  // Live API States (Student ID: 22CIS0328)
+  // Live API States
   const [categories, setCategories] = useState(['All', 'Breakfast', 'Lunch', 'Dinner', 'Drinks', 'Desserts']);
   const [specials, setSpecials] = useState([]);
   const [menuItems, setMenuItems] = useState([]);
@@ -108,19 +102,33 @@ export default function FoodMenuScreen({ navigation, onBack }) {
   // Synchronous concurrency lock to prevent overlapping menu loads
   const isLoadingMenuRef = useRef(false);
 
-  // Mounted-state ref to prevent state updates if component unmounts during async calls
+  // Mounted-state ref & toast timer ref to prevent memory leaks on unmount
   const isMountedRef = useRef(true);
+  const notificationTimerRef = useRef(null);
 
-  // Cart state: empty array as required by Requirement 9 (no preloaded demo items)
+  const showNotice = useCallback((msg, durationMs = 2600) => {
+    setNotificationMessage(msg);
+    if (notificationTimerRef.current) {
+      clearTimeout(notificationTimerRef.current);
+    }
+    notificationTimerRef.current = setTimeout(() => {
+      if (isMountedRef.current) setNotificationMessage(null);
+    }, durationMs);
+  }, []);
+
+  // Cart state
   const [cart, setCart] = useState([]);
   const [selectedFoodDetail, setSelectedFoodDetail] = useState(null);
   const [cartVisible, setCartVisible] = useState(false);
   const [orderConfirmedVisible, setOrderConfirmedVisible] = useState(false);
   const [myOrdersVisible, setMyOrdersVisible] = useState(false);
   const [notificationMessage, setNotificationMessage] = useState(null);
-  
-  // Room selection: default empty; user must select Room 3, 4, or 5
-  const [selectedDeliveryRoom, setSelectedDeliveryRoom] = useState('');
+
+  // Authorized delivery rooms fetched dynamically from GET /api/food/my-delivery-rooms
+  const [eligibleRooms, setEligibleRooms] = useState([]);
+  const [isLoadingRooms, setIsLoadingRooms] = useState(false);
+  const [roomsFetchError, setRoomsFetchError] = useState(null);
+  const [selectedDeliveryRoomId, setSelectedDeliveryRoomId] = useState(null);
   const [roomError, setRoomError] = useState(null);
   const [specialNote, setSpecialNote] = useState('');
 
@@ -135,7 +143,7 @@ export default function FoodMenuScreen({ navigation, onBack }) {
   const [isRefreshingTracking, setIsRefreshingTracking] = useState(false);
   const [trackingNotice, setTrackingNotice] = useState(null);
 
-  // Multi-Order History & Batch Tracking states (Student ID: 22CIS0328 - Phase 3)
+  // Multi-Order History & Batch Tracking states
   const [recentOrders, setRecentOrders] = useState([]);
   const [isRefreshingOrders, setIsRefreshingOrders] = useState(false);
   const [ordersNotice, setOrdersNotice] = useState(null);
@@ -218,18 +226,56 @@ export default function FoodMenuScreen({ navigation, onBack }) {
     };
   }, []);
 
-  // Synchronize account orders whenever shared authentication state changes
+  // Fetch stay-authorized delivery rooms (GET /api/food/my-delivery-rooms)
+  const fetchEligibleRooms = useCallback(async (token) => {
+    const activeToken = token || authToken;
+    if (!activeToken) {
+      setEligibleRooms([]);
+      setSelectedDeliveryRoomId(null);
+      setRoomsFetchError(null);
+      return;
+    }
+    setIsLoadingRooms(true);
+    setRoomsFetchError(null);
+    try {
+      const rooms = await getMyDeliveryRooms(activeToken);
+      if (!isMountedRef.current) return;
+      setEligibleRooms(rooms);
+      if (rooms.length === 1) {
+        setSelectedDeliveryRoomId(rooms[0].room_id);
+      } else if (rooms.length === 0) {
+        setSelectedDeliveryRoomId(null);
+      }
+    } catch (err) {
+      if (!isMountedRef.current) return;
+      if (isSessionInvalidationError(err)) {
+        await handleUnauthorized('Your session has expired. Please sign in again.');
+        setEligibleRooms([]);
+        setSelectedDeliveryRoomId(null);
+      } else {
+        setRoomsFetchError(err?.message || 'Unable to verify eligible rooms right now.');
+      }
+    } finally {
+      if (isMountedRef.current) setIsLoadingRooms(false);
+    }
+  }, [authToken, handleUnauthorized]);
+
+  // Synchronize account orders & eligible delivery rooms whenever shared auth state changes
   useEffect(() => {
     if (authToken && !isTokenExpired(authToken)) {
       setOrdersViewTab('account');
       fetchAccountOrders(authToken);
+      fetchEligibleRooms(authToken);
     } else {
       setAccountOrders([]);
       setAccountOrdersTotal(0);
       setAccountOrdersError(null);
+      setEligibleRooms([]);
+      setSelectedDeliveryRoomId(null);
+      setRoomsFetchError(null);
       setOrdersViewTab('device');
     }
-  }, [authToken, fetchAccountOrders]);
+  }, [authToken, fetchAccountOrders, fetchEligibleRooms]);
 
   // Handle guest login submission via shared AuthContext
   const handleLoginSubmit = async () => {
@@ -253,8 +299,7 @@ export default function FoodMenuScreen({ navigation, onBack }) {
       setLoginEmail('');
       setLoginPassword('');
       setOrdersViewTab('account');
-      setNotificationMessage(`Welcome back, ${user.name || user.email}!`);
-      setTimeout(() => setNotificationMessage(null), 4000);
+      showNotice(`Welcome back, ${user.name || user.email}!`, 4000);
       // Account orders are fetched once automatically via the shared authToken effect
     } catch (err) {
       console.error('[FoodMenuScreen] Login failed:', err);
@@ -271,8 +316,7 @@ export default function FoodMenuScreen({ navigation, onBack }) {
       setAccountOrders([]);
       setAccountOrdersTotal(0);
       setOrdersViewTab('device');
-      setNotificationMessage('Signed out. Local device receipts remain saved.');
-      setTimeout(() => setNotificationMessage(null), 4000);
+      showNotice('Signed out. Local device receipts remain saved.', 4000);
     } catch (err) {
       console.warn('[FoodMenuScreen] Logout error:', err);
     }
@@ -430,10 +474,13 @@ export default function FoodMenuScreen({ navigation, onBack }) {
     loadMenuData(false);
     return () => {
       isMountedRef.current = false;
+      if (notificationTimerRef.current) {
+        clearTimeout(notificationTimerRef.current);
+      }
     };
   }, [loadMenuData]);
 
-  // Cart totals in LKR (Demonstration estimate)
+  // Cart totals in LKR
   const totalCartCount = cart.reduce((acc, curr) => acc + curr.quantity, 0);
   const subtotalLKR = cart.reduce((acc, curr) => acc + curr.item.price * curr.quantity, 0);
   const serviceChargeLKR = Math.round(subtotalLKR * 0.1);
@@ -458,15 +505,14 @@ export default function FoodMenuScreen({ navigation, onBack }) {
     setCart((prev) => {
       const existing = prev.find((c) => c.item.id === item.id);
       if (existing) {
-        return prev.map((c) => (c.item.id === item.id ? { ...c, quantity: c.quantity + 1 } : c));
+        return prev.map((c) =>
+          c.item.id === item.id ? { ...c, quantity: Math.min(50, c.quantity + 1) } : c
+        );
       }
       return [...prev, { item, quantity: 1 }];
     });
 
-    setNotificationMessage(`Added "${item.name}"`);
-    setTimeout(() => {
-      setNotificationMessage(null);
-    }, 2200);
+    showNotice(`Added "${item.name}"`, 2200);
   };
 
   const handleUpdateQty = (itemId, delta) => {
@@ -474,7 +520,7 @@ export default function FoodMenuScreen({ navigation, onBack }) {
       prev
         .map((c) => {
           if (c.item.id === itemId) {
-            const nextQty = c.quantity + delta;
+            const nextQty = Math.min(50, c.quantity + delta);
             return nextQty > 0 ? { ...c, quantity: nextQty } : null;
           }
           return c;
@@ -486,21 +532,30 @@ export default function FoodMenuScreen({ navigation, onBack }) {
   const handleCheckout = async () => {
     if (isPlacingOrder) return; // Prevent duplicate submissions
 
-    if (!selectedDeliveryRoom) {
-      setRoomError('Please select your resort delivery room (Room 3, 4, or 5) before ordering.');
+    if (!authToken || isTokenExpired(authToken)) {
+      if (authToken) {
+        await handleUnauthorized('Your authentication session has expired. Please sign in again.');
+      }
+      setCheckoutError('Please sign in to your guest account to place an in-room dining order.');
+      setShowLoginModal(true);
+      return;
+    }
+
+    const matchedRoom = eligibleRooms.find((rm) => rm.room_id === selectedDeliveryRoomId);
+    if (!matchedRoom) {
+      setRoomError('Please select one of your stay-authorized delivery rooms before ordering.');
       return;
     }
     setRoomError(null);
     setCheckoutError(null);
 
-    const matchedRoom = DELIVERY_ROOMS.find((rm) => rm.name === selectedDeliveryRoom);
-    if (!matchedRoom) {
-      setRoomError('Please select a valid resort delivery room (Room 3, 4, or 5).');
+    if (!cart || cart.length === 0) {
+      setCheckoutError('Your food tray is empty. Add at least one dish before ordering.');
       return;
     }
 
-    if (!cart || cart.length === 0) {
-      setCheckoutError('Your food tray is empty. Add at least one dish before ordering.');
+    if (specialNote && specialNote.trim().length > 500) {
+      setCheckoutError('Special kitchen instructions must be 500 characters or fewer.');
       return;
     }
 
@@ -510,21 +565,14 @@ export default function FoodMenuScreen({ navigation, onBack }) {
       quantity: line.quantity,
     }));
 
-    // Verify token expiry before submitting
-    let tokenToSend = authToken;
-    if (authToken && isTokenExpired(authToken)) {
-      await handleUnauthorized('Your authentication session has expired. Please sign in again.');
-      // Strict requirement: Invalid/expired JWT does NOT silently become anonymous!
-      setCheckoutError('Your authentication session has expired. Please sign in again, or place an in-room guest order after signing out.');
-      return;
-    }
-
+    const tokenToSend = authToken;
     setIsPlacingOrder(true);
 
     try {
       const orderPayload = {
-        room_number: matchedRoom.short,
-        room_name: matchedRoom.name,
+        room_id: matchedRoom.room_id,
+        room_number: matchedRoom.room_number,
+        room_name: matchedRoom.room_name,
         special_note: specialNote ? specialNote.trim() : undefined,
         items: payloadItems,
       };
@@ -583,7 +631,6 @@ export default function FoodMenuScreen({ navigation, onBack }) {
 
       // Clear cart and reset form only after confirmed success
       setCart([]);
-      setSelectedDeliveryRoom('');
       setSpecialNote('');
       setRoomError(null);
       setCheckoutError(null);
@@ -617,7 +664,7 @@ export default function FoodMenuScreen({ navigation, onBack }) {
         setCheckoutError(
           isDeactivated
             ? 'Your account has been deactivated. Please contact resort management.'
-            : 'Authentication failed (HTTP 401). Your session expired or was revoked. Please sign in again, or retry as an in-room guest.'
+            : 'Authentication failed (HTTP 401). Your session expired or was revoked. Please sign in again to place your order.'
         );
       } else {
         const errorMsg =
@@ -721,7 +768,7 @@ export default function FoodMenuScreen({ navigation, onBack }) {
         <View style={styles.titleWrapper}>
           <Text style={styles.titlePrimary}>In-Room Dining</Text>
           <Text style={styles.titleSubtitle}>
-            Artisanal Culinary Experiences · Delivered to Your Room (Demonstration Prices)
+            Highland Culinary Experiences · Delivered Directly to Your Suite
           </Text>
         </View>
 
@@ -734,14 +781,6 @@ export default function FoodMenuScreen({ navigation, onBack }) {
             </Text>
           </View>
         )}
-      </View>
-
-      {/* Demonstration Notice */}
-      <View style={styles.demoNoticeBar}>
-        <Ionicons name="information-circle-outline" size={14} color={THEME.oceanBlue} />
-        <Text style={styles.demoNoticeText}>
-          Culinary Simulation: Prices & prep times are demonstration estimates (Student ID: 22CIS0328).
-        </Text>
       </View>
 
       {/* 2. CATEGORY FILTERS */}
@@ -852,7 +891,7 @@ export default function FoodMenuScreen({ navigation, onBack }) {
 
                     <View style={styles.specialFooter}>
                       <View>
-                        <Text style={styles.priceLabel}>DEMO PRICE</Text>
+                        <Text style={styles.priceLabel}>PRICE</Text>
                         <Text style={styles.specialPrice}>
                           LKR {dish.price.toLocaleString()}
                         </Text>
@@ -944,7 +983,6 @@ export default function FoodMenuScreen({ navigation, onBack }) {
 
                       <View style={styles.gridCardFooter}>
                         <View>
-                          <Text style={styles.demoPriceSmallLabel}>DEMO</Text>
                           <Text style={[styles.gridPrice, !isAvailable && styles.gridPriceMuted]}>
                             LKR {dish.price.toLocaleString()}
                           </Text>
@@ -1020,7 +1058,6 @@ export default function FoodMenuScreen({ navigation, onBack }) {
                     <Text style={styles.detailFoodName}>{selectedFoodDetail.name}</Text>
                     <Text style={styles.detailFoodPrice}>
                       LKR {selectedFoodDetail.price.toLocaleString()}
-                      <Text style={styles.demoPriceSuffix}> (Demonstration Price)</Text>
                     </Text>
                     <Text style={styles.detailFoodDesc}>{selectedFoodDetail.description || selectedFoodDetail.subtitle}</Text>
 
@@ -1072,7 +1109,10 @@ export default function FoodMenuScreen({ navigation, onBack }) {
         transparent={true}
         onRequestClose={() => setCartVisible(false)}
       >
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
           <View style={styles.modalSheet}>
             <View style={styles.modalTopHeader}>
               <TouchableOpacity
@@ -1087,7 +1127,7 @@ export default function FoodMenuScreen({ navigation, onBack }) {
               </TouchableOpacity>
             </View>
 
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 18 }}>
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 18 }}>
               {cart.length === 0 ? (
                 <View style={styles.emptyCartBox}>
                   <Ionicons name="restaurant-outline" size={48} color={THEME.sandBeige} />
@@ -1102,7 +1142,7 @@ export default function FoodMenuScreen({ navigation, onBack }) {
                       <Image source={{ uri: line.item.image }} style={styles.cartThumb} resizeMode="cover" />
                       <View style={{ flex: 1, marginLeft: 10 }}>
                         <Text style={styles.cartItemName} numberOfLines={1}>{line.item.name}</Text>
-                        <Text style={styles.cartItemUnitPrice}>LKR {line.item.price.toLocaleString()} (Demo)</Text>
+                        <Text style={styles.cartItemUnitPrice}>LKR {line.item.price.toLocaleString()}</Text>
                       </View>
 
                       {/* Quantity Controls */}
@@ -1124,7 +1164,7 @@ export default function FoodMenuScreen({ navigation, onBack }) {
                     </View>
                   ))}
 
-                  {/* Ordering Identity Banner: Authenticated Account vs In-Room Guest */}
+                  {/* Authenticated Guest Identity & Stay-Verified Room Delivery */}
                   {authUser ? (
                     <View style={styles.identityCardAuthenticated}>
                       <View style={styles.identityLeft}>
@@ -1134,7 +1174,7 @@ export default function FoodMenuScreen({ navigation, onBack }) {
                             Ordering as <Text style={{ fontWeight: '700' }}>{authUser.name}</Text>
                           </Text>
                           <Text style={styles.identitySubtitle} numberOfLines={1}>
-                            {authUser.email} · Linked to your guest account
+                            {authUser.email} · Stay-verified billing
                           </Text>
                         </View>
                       </View>
@@ -1149,11 +1189,11 @@ export default function FoodMenuScreen({ navigation, onBack }) {
                   ) : (
                     <View style={styles.identityCardAnonymous}>
                       <View style={styles.identityLeft}>
-                        <Ionicons name="person-outline" size={18} color={THEME.mutedSlate} />
+                        <Ionicons name="lock-closed-outline" size={18} color={THEME.oceanBlue} />
                         <View style={{ flex: 1 }}>
-                          <Text style={styles.identityTitle}>In-Room Guest Mode (Anonymous)</Text>
+                          <Text style={styles.identityTitle}>Guest Sign-In Required</Text>
                           <Text style={styles.identitySubtitle}>
-                            Billed to room folio. Sign in to link to your account.
+                            Sign in to verify your active room booking before placing an in-room dining order.
                           </Text>
                         </View>
                       </View>
@@ -1167,76 +1207,121 @@ export default function FoodMenuScreen({ navigation, onBack }) {
                     </View>
                   )}
 
-                  {/* Delivery Location Selection (Strictly required Room 3, 4, or 5) */}
-                  <View style={styles.deliveryBox}>
-                    <View style={styles.deliveryHeaderRow}>
-                      <Text style={styles.boxTitle}>Select Delivery Room (Required)</Text>
-                      {selectedDeliveryRoom ? (
-                        <View style={styles.selectedPill}>
-                          <Text style={styles.selectedPillText}>Selected</Text>
+                  {/* Dynamic Stay-Authorized Delivery Room Selection */}
+                  {authUser && (
+                    <View style={styles.deliveryBox}>
+                      <View style={styles.deliveryHeaderRow}>
+                        <Text style={styles.boxTitle}>Select Authorized Delivery Room</Text>
+                        {selectedDeliveryRoomId ? (
+                          <View style={styles.selectedPill}>
+                            <Text style={styles.selectedPillText}>Verified</Text>
+                          </View>
+                        ) : (
+                          <View style={styles.requiredPill}>
+                            <Text style={styles.requiredPillText}>Required</Text>
+                          </View>
+                        )}
+                      </View>
+
+                      {isLoadingRooms ? (
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10 }}>
+                          <ActivityIndicator size="small" color={THEME.oceanBlue} />
+                          <Text style={styles.deliveryHelperText}>Checking your active stays...</Text>
+                        </View>
+                      ) : roomsFetchError ? (
+                        <View style={styles.roomErrorBanner}>
+                          <Ionicons name="alert-circle" size={15} color="#E53E3E" />
+                          <Text style={styles.roomErrorText}>{roomsFetchError}</Text>
+                          <TouchableOpacity onPress={() => fetchEligibleRooms(authToken)}>
+                            <Text style={{ fontSize: 11, fontWeight: '700', color: THEME.oceanBlue }}>Retry</Text>
+                          </TouchableOpacity>
+                        </View>
+                      ) : eligibleRooms.length === 0 ? (
+                        <View style={styles.roomErrorBanner}>
+                          <Ionicons name="bed-outline" size={16} color="#9B2C2C" />
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.roomErrorText}>
+                              No active stay found for room delivery. Please confirm or check in to a room booking first.
+                            </Text>
+                            {onOpenRooms && (
+                              <TouchableOpacity
+                                style={{ marginTop: 6 }}
+                                onPress={() => {
+                                  setCartVisible(false);
+                                  onOpenRooms();
+                                }}
+                              >
+                                <Text style={{ fontSize: 11, fontWeight: '700', color: THEME.oceanBlue }}>
+                                  Browse Rooms & Suites →
+                                </Text>
+                              </TouchableOpacity>
+                            )}
+                          </View>
                         </View>
                       ) : (
-                        <View style={styles.requiredPill}>
-                          <Text style={styles.requiredPillText}>Action Required</Text>
+                        <>
+                          <Text style={styles.deliveryHelperText}>
+                            Choose the room linked to your active TENZAL reservation:
+                          </Text>
+                          <View style={styles.roomSelectWrap}>
+                            {eligibleRooms.map((rm) => {
+                              const isChosen = selectedDeliveryRoomId === rm.room_id;
+                              return (
+                                <TouchableOpacity
+                                  key={String(rm.room_id)}
+                                  style={[styles.roomSelectPill, isChosen && styles.roomSelectPillActive]}
+                                  onPress={() => {
+                                    setSelectedDeliveryRoomId(rm.room_id);
+                                    setRoomError(null);
+                                  }}
+                                  activeOpacity={0.8}
+                                >
+                                  <Ionicons
+                                    name={isChosen ? 'radio-button-on' : 'radio-button-off'}
+                                    size={16}
+                                    color={isChosen ? THEME.oceanBlue : THEME.mutedSlate}
+                                  />
+                                  <View style={{ flex: 1 }}>
+                                    <Text style={[styles.roomSelectName, isChosen && styles.roomSelectNameActive]}>
+                                      Room {rm.room_number} — {rm.room_name}
+                                    </Text>
+                                    {rm.booking_reference ? (
+                                      <Text style={{ fontSize: 10, color: THEME.mutedSlate, marginTop: 2 }}>
+                                        Stay {rm.booking_reference} ({rm.booking_status})
+                                      </Text>
+                                    ) : null}
+                                  </View>
+                                </TouchableOpacity>
+                              );
+                            })}
+                          </View>
+                        </>
+                      )}
+
+                      {roomError && (
+                        <View style={styles.roomErrorBanner}>
+                          <Ionicons name="alert-circle" size={15} color="#E53E3E" />
+                          <Text style={styles.roomErrorText}>{roomError}</Text>
+                        </View>
+                      )}
+
+                      <TextInput
+                        placeholder="Special kitchen instructions or dietary notes (max 500 chars)..."
+                        placeholderTextColor={THEME.mutedSlate}
+                        value={specialNote}
+                        onChangeText={setSpecialNote}
+                        maxLength={500}
+                        style={styles.notesInput}
+                      />
+
+                      {checkoutError && (
+                        <View style={styles.checkoutErrorBanner}>
+                          <Ionicons name="alert-circle" size={16} color="#DC2626" />
+                          <Text style={styles.checkoutErrorText}>{checkoutError}</Text>
                         </View>
                       )}
                     </View>
-
-                    <Text style={styles.deliveryHelperText}>
-                      Select your assigned guest room from the three verified resort rooms:
-                    </Text>
-
-                    <View style={styles.roomSelectWrap}>
-                      {DELIVERY_ROOMS.map((rm) => {
-                        const isChosen = selectedDeliveryRoom === rm.name;
-                        return (
-                          <TouchableOpacity
-                            key={rm.id}
-                            style={[styles.roomSelectPill, isChosen && styles.roomSelectPillActive]}
-                            onPress={() => {
-                              setSelectedDeliveryRoom(rm.name);
-                              setRoomError(null);
-                            }}
-                            activeOpacity={0.8}
-                          >
-                            <Ionicons
-                              name={isChosen ? 'radio-button-on' : 'radio-button-off'}
-                              size={16}
-                              color={isChosen ? THEME.oceanBlue : THEME.mutedSlate}
-                            />
-                            <View style={{ flex: 1 }}>
-                              <Text style={[styles.roomSelectName, isChosen && styles.roomSelectNameActive]}>
-                                {rm.name}
-                              </Text>
-                            </View>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
-
-                    {roomError && (
-                      <View style={styles.roomErrorBanner}>
-                        <Ionicons name="alert-circle" size={15} color="#E53E3E" />
-                        <Text style={styles.roomErrorText}>{roomError}</Text>
-                      </View>
-                    )}
-
-                    <TextInput
-                      placeholder="Special kitchen instructions or dietary notes..."
-                      placeholderTextColor={THEME.mutedSlate}
-                      value={specialNote}
-                      onChangeText={setSpecialNote}
-                      style={styles.notesInput}
-                    />
-
-                    {/* Checkout Error Banner if order submission fails */}
-                    {checkoutError && (
-                      <View style={styles.checkoutErrorBanner}>
-                        <Ionicons name="alert-circle" size={16} color="#DC2626" />
-                        <Text style={styles.checkoutErrorText}>{checkoutError}</Text>
-                      </View>
-                    )}
-                  </View>
+                  )}
 
                   {/* Bill Summary */}
                   <View style={styles.billBox}>
@@ -1249,11 +1334,11 @@ export default function FoodMenuScreen({ navigation, onBack }) {
                       <Text style={styles.billVal}>LKR {serviceChargeLKR.toLocaleString()}</Text>
                     </View>
                     <View style={[styles.billRow, styles.totalRow]}>
-                      <Text style={styles.totalLabel}>Estimated Total Charge to Room</Text>
+                      <Text style={styles.totalLabel}>Total Charge to Room</Text>
                       <Text style={styles.totalVal}>LKR {grandTotalLKR.toLocaleString()}</Text>
                     </View>
                     <Text style={styles.demoBillNotice}>
-                      * All prices in LKR. In-room dining charge billed to assigned room folio.
+                      * All prices in LKR. Authoritative totals are verified by the kitchen upon order confirmation.
                     </Text>
                   </View>
 
@@ -1261,28 +1346,33 @@ export default function FoodMenuScreen({ navigation, onBack }) {
                   <TouchableOpacity
                     style={[
                       styles.checkoutBtn,
-                      (!selectedDeliveryRoom || isPlacingOrder) && styles.checkoutBtnPending,
+                      (!authUser || !selectedDeliveryRoomId || isPlacingOrder) && styles.checkoutBtnPending,
                     ]}
                     activeOpacity={isPlacingOrder ? 1 : 0.85}
-                    disabled={isPlacingOrder || !selectedDeliveryRoom}
-                    onPress={handleCheckout}
+                    disabled={isPlacingOrder || (Boolean(authUser) && !selectedDeliveryRoomId)}
+                    onPress={authUser ? handleCheckout : () => setShowLoginModal(true)}
                   >
                     {isPlacingOrder ? (
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                         <ActivityIndicator size="small" color={THEME.white} />
                         <Text style={styles.checkoutBtnText}>Placing In-Room Order...</Text>
                       </View>
+                    ) : !authUser ? (
+                      <>
+                        <Ionicons name="log-in-outline" size={18} color={THEME.white} />
+                        <Text style={styles.checkoutBtnText}>Sign In to Place Order</Text>
+                      </>
                     ) : (
                       <>
                         <Ionicons
-                          name={selectedDeliveryRoom ? 'checkmark-circle' : 'alert-circle-outline'}
+                          name={selectedDeliveryRoomId ? 'checkmark-circle' : 'alert-circle-outline'}
                           size={18}
                           color={THEME.white}
                         />
                         <Text style={styles.checkoutBtnText}>
-                          {selectedDeliveryRoom
+                          {selectedDeliveryRoomId
                             ? `Place Order · LKR ${grandTotalLKR.toLocaleString()}`
-                            : 'Select Delivery Room to Order'}
+                            : 'Active Room Required to Order'}
                         </Text>
                       </>
                     )}
@@ -1291,7 +1381,7 @@ export default function FoodMenuScreen({ navigation, onBack }) {
               )}
             </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* 7. ORDER CONFIRMATION MODAL */}
@@ -1301,7 +1391,7 @@ export default function FoodMenuScreen({ navigation, onBack }) {
         transparent={true}
         onRequestClose={() => setOrderConfirmedVisible(false)}
       >
-        <View style={styles.modalOverlay}>
+        <View style={[styles.modalOverlay, { justifyContent: 'center', padding: 20 }]}>
           <View style={styles.confirmationCard}>
             <View style={styles.confirmedIconCircle}>
               <Ionicons name="checkmark-done" size={36} color={THEME.white} />
@@ -1795,7 +1885,10 @@ export default function FoodMenuScreen({ navigation, onBack }) {
           if (!isLoggingIn) setShowLoginModal(false);
         }}
       >
-        <View style={styles.loginModalOverlay}>
+        <KeyboardAvoidingView
+          style={styles.loginModalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
           <View style={styles.loginModalCard}>
             <View style={styles.loginModalHeader}>
               <View style={styles.loginBrandBadge}>
@@ -1870,39 +1963,14 @@ export default function FoodMenuScreen({ navigation, onBack }) {
               onPress={() => setShowLoginModal(false)}
               disabled={isLoggingIn}
             >
-              <Text style={styles.loginCancelBtnText}>Continue as In-Room Guest</Text>
+              <Text style={styles.loginCancelBtnText}>Browse Menu Only</Text>
             </TouchableOpacity>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
-      {/* 9. BOTTOM NAVIGATION: Exactly 5 Tabs */}
-      <View style={styles.bottomTab}>
-        <TouchableOpacity style={styles.tabItem} activeOpacity={0.7} onPress={() => handleNavPress('Home')}>
-          <Ionicons name="home-outline" size={20} color={THEME.mutedSlate} />
-          <Text style={styles.tabLabel}>Home</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.tabItem} activeOpacity={0.7} onPress={() => handleNavPress('Rooms')}>
-          <Ionicons name="bed-outline" size={20} color={THEME.mutedSlate} />
-          <Text style={styles.tabLabel}>Rooms</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.tabItem} activeOpacity={0.7} onPress={() => handleNavPress('Explore')}>
-          <Ionicons name="compass-outline" size={20} color={THEME.mutedSlate} />
-          <Text style={styles.tabLabel}>Explore</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.tabItem} activeOpacity={0.7} onPress={() => handleNavPress('Plan')}>
-          <Ionicons name="calendar-outline" size={20} color={THEME.mutedSlate} />
-          <Text style={styles.tabLabel}>Plan</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.tabItem} activeOpacity={0.7} onPress={() => handleNavPress('Profile')}>
-          <Ionicons name="person-outline" size={20} color={THEME.mutedSlate} />
-          <Text style={styles.tabLabel}>Profile</Text>
-        </TouchableOpacity>
-      </View>
+      {/* Unified Bottom Navigation */}
+      <BottomNavigation activeTab="Home" onTabPress={handleNavPress} />
     </SafeAreaView>
   );
 }

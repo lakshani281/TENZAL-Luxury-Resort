@@ -14,6 +14,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { getBookingById } from '../services/bookingApi';
 import { getAuthToken, isSessionInvalidationError } from '../services/authStorage';
 import { useAuth } from '../context/AuthContext';
+import { formatLkr } from '../theme/tokens';
 
 function formatDateDisplay(value) {
   if (!value) return '—';
@@ -24,6 +25,7 @@ export default function BookingConfirmationScreen({
   booking: initialBooking,
   onReturnHome,
   onBrowseRooms,
+  onViewMyBookings,
 }) {
   const auth = useAuth();
   const [booking, setBooking] = useState(initialBooking);
@@ -123,7 +125,7 @@ export default function BookingConfirmationScreen({
           <View style={styles.row}>
             <Text style={styles.totalLabel}>Total Amount</Text>
             <Text style={styles.totalValue}>
-              ${Number(booking.total_amount || 0).toFixed(2)}
+              {formatLkr(booking.total_amount)}
             </Text>
           </View>
         </View>
@@ -145,12 +147,24 @@ export default function BookingConfirmationScreen({
           )}
         </TouchableOpacity>
 
+        {onViewMyBookings ? (
+          <TouchableOpacity
+            style={styles.primaryBtn}
+            activeOpacity={0.85}
+            onPress={onViewMyBookings}
+          >
+            <Text style={styles.primaryBtnText}>View My Bookings</Text>
+          </TouchableOpacity>
+        ) : null}
+
         <TouchableOpacity
-          style={styles.primaryBtn}
+          style={onViewMyBookings ? styles.outlineBtn : styles.primaryBtn}
           activeOpacity={0.85}
           onPress={onReturnHome}
         >
-          <Text style={styles.primaryBtnText}>Return to Home</Text>
+          <Text style={onViewMyBookings ? styles.outlineBtnText : styles.primaryBtnText}>
+            Return to Home
+          </Text>
         </TouchableOpacity>
 
         <TouchableOpacity

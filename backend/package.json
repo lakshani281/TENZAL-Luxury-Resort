@@ -1,7 +1,7 @@
 {
   "name": "tenzal-luxury-resort-backend",
-  "version": "1.0.0",
-  "description": "Unified Backend API for TENZAL Luxury Resort (User Management, Room Booking, Food Ordering, About Us)",
+  "version": "1.1.0",
+  "description": "Unified Backend API for TENZAL Luxury Resort (User Management, Room Booking, Food Ordering, Destinations, Plan My Day, About Us)",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
@@ -11,7 +11,11 @@
     "dev:food": "node --watch src/server.js",
     "db:init": "node database/initDb.js",
     "db:seed:menu": "node database/initDb.js --seed-menu",
-    "db:seed:dev": "node database/initDb.js --seed-dev"
+    "db:seed:destinations": "node database/initDb.js --seed-destinations",
+    "db:seed:dev": "node database/initDb.js --seed-dev",
+    "test": "node tests/runAllTests.js",
+    "test:unit": "node tests/runAllTests.js --memory-only",
+    "test:pg": "node tests/runAllTests.js --with-pg"
   },
   "keywords": [
     "tenzal",
@@ -22,10 +26,12 @@
     "room-booking",
     "food-ordering",
     "user-management",
+    "destinations",
+    "plan-my-day",
     "express",
     "api"
   ],
-  "author": "TENZAL Development Team (22CIS0274, 22CIS0276, 22CIS0328)",
+  "author": "TENZAL Development Team (22CIS0274, 22CIS0276, 22CIS0278, 22CIS0281, 22CIS0328)",
   "license": "ISC",
   "dependencies": {
     "bcryptjs": "^3.0.3",

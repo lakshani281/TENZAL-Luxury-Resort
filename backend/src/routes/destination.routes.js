@@ -1,21 +1,25 @@
-
 const express = require('express');
 const router = express.Router();
 const destinationController = require('../controllers/destination.controller');
+const { authenticate, optionalAuthenticate, authorize } = require('../../middleware/auth');
+const { publicReadLimiter } = require('../../middleware/rateLimiter');
 
 /**
  * Destination Discovery Module Routes
  * Base mount point: /api/destinations
  */
 
-// 1. GET /api/destinations - List destinations with optional filters and search
-router.get('/', destinationController.getDestinations);
+// Static routes BEFORE /:id
+router.get('/categories', publicReadLimiter, destinationController.getDestinationCategories);
+router.post('/categories', authenticate, authorize('admin'), destinationController.createDestinationCategory);
 
-// 2. GET /api/destinations/categories - List destination categories
-// Register before /:id to prevent route matching conflicts.
-router.get('/categories', destinationController.getDestinationCategories);
+// List & create destinations
+router.get('/', publicReadLimiter, optionalAuthenticate, destinationController.getDestinations);
+router.post('/', authenticate, authorize('admin', 'staff'), destinationController.createDestination);
 
-// 3. GET /api/destinations/:id - Get a single destination by ID
-router.get('/:id', destinationController.getDestinationById);
+// Parameterized routes
+router.get('/:id', publicReadLimiter, optionalAuthenticate, destinationController.getDestinationById);
+router.put('/:id', authenticate, authorize('admin', 'staff'), destinationController.updateDestination);
+router.patch('/:id/status', authenticate, authorize('admin', 'staff'), destinationController.updateDestinationStatus);
 
 module.exports = router;

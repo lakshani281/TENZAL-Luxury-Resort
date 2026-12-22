@@ -1,27 +1,33 @@
-
 import React from 'react';
 import {
   View,
   Text,
   TouchableOpacity,
   StyleSheet,
+  Platform,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { COLORS } from '../theme/tokens';
 
-const navigationItems = [
-  { label: 'Home', icon: '⌂' },
-  { label: 'Rooms', icon: '▢' },
-  { label: 'Explore', icon: '◎' },
-  { label: 'Plan', icon: '◇' },
-  { label: 'Profile', icon: '♙' },
+const NAV_ITEMS = [
+  { label: 'Home', icon: 'home-outline', activeIcon: 'home' },
+  { label: 'Rooms', icon: 'bed-outline', activeIcon: 'bed' },
+  { label: 'Explore', icon: 'compass-outline', activeIcon: 'compass' },
+  { label: 'Plan', icon: 'calendar-outline', activeIcon: 'calendar' },
+  { label: 'Profile', icon: 'person-outline', activeIcon: 'person' },
 ];
 
 export default function BottomNavigation({
-  activeTab = 'Explore',
+  activeTab = 'Home',
   onTabPress,
 }) {
+  const insets = useSafeAreaInsets();
+  const bottomPad = Platform.OS === 'web' ? 6 : Math.max(insets.bottom, 6);
+
   return (
-    <View style={styles.container}>
-      {navigationItems.map((item) => {
+    <View style={[styles.container, { paddingBottom: bottomPad, height: 60 + bottomPad }]}>
+      {NAV_ITEMS.map((item) => {
         const isActive = activeTab === item.label;
 
         return (
@@ -29,25 +35,20 @@ export default function BottomNavigation({
             key={item.label}
             style={styles.navItem}
             onPress={() => onTabPress?.(item.label)}
-            activeOpacity={0.7}
+            activeOpacity={0.75}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: isActive }}
+            accessibilityLabel={item.label}
           >
             {isActive && <View style={styles.indicator} />}
 
-            <Text
-              style={[
-                styles.icon,
-                isActive && styles.activeIcon,
-              ]}
-            >
-              {item.icon}
-            </Text>
+            <Ionicons
+              name={isActive ? item.activeIcon : item.icon}
+              size={21}
+              color={isActive ? COLORS.primary : COLORS.textMuted}
+            />
 
-            <Text
-              style={[
-                styles.label,
-                isActive && styles.activeLabel,
-              ]}
-            >
+            <Text style={[styles.label, isActive && styles.activeLabel]}>
               {item.label}
             </Text>
           </TouchableOpacity>
@@ -59,42 +60,37 @@ export default function BottomNavigation({
 
 const styles = StyleSheet.create({
   container: {
-    height: 67,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: COLORS.surface,
     borderTopWidth: 1,
-    borderTopColor: '#EAE8E0',
+    borderTopColor: COLORS.border,
     flexDirection: 'row',
     justifyContent: 'space-around',
     alignItems: 'center',
+    paddingTop: 4,
   },
   navItem: {
     flex: 1,
     height: '100%',
     alignItems: 'center',
     justifyContent: 'center',
+    position: 'relative',
   },
   indicator: {
     position: 'absolute',
-    top: 0,
-    width: 24,
+    top: -4,
+    width: 28,
     height: 3,
-    backgroundColor: '#347F8C',
-    borderRadius: 5,
-  },
-  icon: {
-    fontSize: 21,
-    color: '#A1A5A1',
-  },
-  activeIcon: {
-    color: '#347F8C',
+    backgroundColor: COLORS.primary,
+    borderRadius: 4,
   },
   label: {
-    fontSize: 9,
-    color: '#999999',
+    fontSize: 10,
+    color: COLORS.textMuted,
     marginTop: 3,
+    fontWeight: '500',
   },
   activeLabel: {
-    color: '#347F8C',
-    fontWeight: 'bold',
+    color: COLORS.primary,
+    fontWeight: '700',
   },
 });

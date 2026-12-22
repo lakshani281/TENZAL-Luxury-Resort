@@ -9,6 +9,8 @@
  *   Origin header are permitted; disallowed browser origins are rejected with 403.
  */
 
+const { isProductionHardened } = require('./envConfig');
+
 function parseAllowedOrigins(rawOrigin = '') {
   return String(rawOrigin)
     .split(',')
@@ -17,7 +19,7 @@ function parseAllowedOrigins(rawOrigin = '') {
 }
 
 function buildCorsOptions(env = process.env) {
-  const isProduction = env.NODE_ENV === 'production';
+  const isProduction = isProductionHardened(env);
   const configuredOrigins = parseAllowedOrigins(env.CORS_ORIGIN);
 
   if (isProduction) {

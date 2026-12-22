@@ -1,4 +1,3 @@
-
 import React from 'react';
 import {
   View,
@@ -9,38 +8,38 @@ import {
   StyleSheet,
   Linking,
   Alert,
+  Platform,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { COLORS, SERIF_FONT } from '../theme/tokens';
 
-export default function DestinationDetailsScreen({
-  destination,
-  onBack,
-}) {
+export default function DestinationDetailsScreen({ destination, onBack }) {
   if (!destination) {
     return (
-      <View style={styles.container}>
-        <Text>Destination not found.</Text>
+      <View style={styles.emptyWrap}>
+        <Text style={styles.emptyText}>Destination not found.</Text>
+        <TouchableOpacity style={styles.fallbackBtn} onPress={onBack}>
+          <Text style={styles.fallbackBtnText}>Back to Explore</Text>
+        </TouchableOpacity>
       </View>
     );
   }
 
   const openDirections = async () => {
     const url = `https://www.google.com/maps/dir/?api=1&destination=${destination.latitude},${destination.longitude}`;
-
     try {
       await Linking.openURL(url);
-    } catch (error) {
-      Alert.alert('Error', 'Unable to open Google Maps.');
+    } catch {
+      Alert.alert('Navigation Unavailable', 'Unable to open Google Maps on this device.');
     }
   };
 
   return (
     <View style={styles.container}>
       <ScrollView showsVerticalScrollIndicator={false}>
-        {/* Cover Image */}
         <ImageBackground
           source={destination.image}
           style={styles.coverImage}
-          imageStyle={styles.coverImageRadius}
           resizeMode="cover"
         >
           <TouchableOpacity
@@ -48,106 +47,71 @@ export default function DestinationDetailsScreen({
             onPress={onBack}
             activeOpacity={0.8}
           >
-            <Text style={styles.backText}>‹</Text>
+            <Ionicons name="arrow-back" size={20} color={COLORS.primaryDark} />
           </TouchableOpacity>
 
           <View style={styles.imageOverlay} />
 
           <View style={styles.coverContent}>
-            <Text style={styles.category}>
-              {destination.category}
-            </Text>
-
-            <Text style={styles.title}>
-              {destination.name}
-            </Text>
+            <Text style={styles.category}>{destination.category}</Text>
+            <Text style={styles.title}>{destination.name}</Text>
           </View>
         </ImageBackground>
 
-        {/* Destination Details */}
         <View style={styles.content}>
-          <Text style={styles.sectionTitle}>
-            About this place
-          </Text>
+          <Text style={styles.sectionTitle}>About this place</Text>
+          <Text style={styles.description}>{destination.description}</Text>
 
-          <Text style={styles.description}>
-            {destination.description}
-          </Text>
-
-          {/* Information Card */}
           <View style={styles.infoCard}>
             <View style={styles.infoItem}>
-              <Text style={styles.infoIcon}>📍</Text>
-
-              <View>
-                <Text style={styles.infoLabel}>
-                  Location
-                </Text>
-
-                <Text style={styles.infoValue}>
-                  {destination.location}
-                </Text>
+              <View style={styles.infoIconCircle}>
+                <Ionicons name="location-outline" size={20} color={COLORS.primary} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.infoLabel}>Location</Text>
+                <Text style={styles.infoValue}>{destination.location}</Text>
               </View>
             </View>
 
             <View style={styles.divider} />
 
             <View style={styles.infoItem}>
-              <Text style={styles.infoIcon}>🚗</Text>
-
-              <View>
-                <Text style={styles.infoLabel}>
-                  Distance from TENZAL
-                </Text>
-
-                <Text style={styles.infoValue}>
-                  {destination.distance}
-                </Text>
+              <View style={styles.infoIconCircle}>
+                <Ionicons name="car-outline" size={20} color={COLORS.primary} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.infoLabel}>Distance from TENZAL</Text>
+                <Text style={styles.infoValue}>{destination.distance}</Text>
               </View>
             </View>
           </View>
 
-          {/* Location Section */}
-          <Text style={styles.sectionTitle}>
-            Location
-          </Text>
-
-          <View style={styles.mapPlaceholder}>
-            <Text style={styles.mapIcon}>📍</Text>
-
-            <Text style={styles.mapText}>
-              {destination.name}
-            </Text>
-
+          <Text style={styles.sectionTitle}>Coordinates</Text>
+          <TouchableOpacity style={styles.mapPlaceholder} onPress={openDirections} activeOpacity={0.85}>
+            <Ionicons name="map-outline" size={28} color={COLORS.primary} />
+            <Text style={styles.mapText}>{destination.name}</Text>
             <Text style={styles.mapSubtext}>
-              {destination.latitude}, {destination.longitude}
+              {Number(destination.latitude).toFixed(4)}, {Number(destination.longitude).toFixed(4)}
             </Text>
-          </View>
+          </TouchableOpacity>
 
-          {/* Travel Notice */}
           <View style={styles.notice}>
-            <Text style={styles.noticeTitle}>
-              Plan before you go
-            </Text>
-
+            <Text style={styles.noticeTitle}>Plan before you go</Text>
             <Text style={styles.noticeText}>
-              Check weather conditions and travel arrangements
-              before visiting this destination.
+              Highland mist can roll in quickly around Haputale. Check local weather and speak with TENZAL concierge for tuk-tuk or car arrangements.
             </Text>
           </View>
         </View>
       </ScrollView>
 
-      {/* Directions Button */}
       <View style={styles.bottomContainer}>
         <TouchableOpacity
           style={styles.directionsButton}
           onPress={openDirections}
           activeOpacity={0.85}
         >
-          <Text style={styles.directionsText}>
-            Get Directions →
-          </Text>
+          <Ionicons name="navigate-outline" size={18} color={COLORS.white} />
+          <Text style={styles.directionsText}>Get Directions</Text>
         </TouchableOpacity>
       </View>
     </View>
@@ -157,185 +121,179 @@ export default function DestinationDetailsScreen({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#FAF9F4',
+    backgroundColor: COLORS.background,
   },
-
+  emptyWrap: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  emptyText: {
+    color: COLORS.text,
+    fontSize: 15,
+    marginBottom: 14,
+  },
+  fallbackBtn: {
+    backgroundColor: COLORS.primary,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
+  fallbackBtnText: {
+    color: COLORS.white,
+    fontWeight: '700',
+  },
   coverImage: {
-    height: 340,
+    height: 320,
     justifyContent: 'flex-end',
     backgroundColor: '#D9DED9',
   },
-
-  coverImageRadius: {
-    borderBottomLeftRadius: 0,
-    borderBottomRightRadius: 0,
-  },
-
   imageOverlay: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0,0,0,0.30)',
+    backgroundColor: 'rgba(0,0,0,0.32)',
   },
-
   backButton: {
     position: 'absolute',
-    top: 55,
+    top: Platform.OS === 'android' ? 46 : 54,
     left: 20,
-    width: 42,
-    height: 42,
-    borderRadius: 22,
-    backgroundColor: '#FFFFFF',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: COLORS.surface,
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 2,
   },
-
-  backText: {
-    fontSize: 30,
-    color: '#263B39',
-    marginTop: -4,
-  },
-
   coverContent: {
-    padding: 23,
+    padding: 22,
     zIndex: 1,
   },
-
   category: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '600',
-    marginBottom: 8,
+    color: COLORS.white,
+    fontSize: 11.5,
+    fontWeight: '700',
+    marginBottom: 6,
     textTransform: 'uppercase',
     letterSpacing: 1.5,
   },
-
   title: {
-    color: '#FFFFFF',
-    fontSize: 29,
-    fontWeight: 'bold',
-    fontFamily: 'serif',
+    color: COLORS.white,
+    fontSize: 28,
+    fontWeight: '700',
+    fontFamily: SERIF_FONT,
   },
-
   content: {
-    padding: 21,
+    padding: 20,
     paddingBottom: 30,
   },
-
   sectionTitle: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: '#263B39',
-    fontFamily: 'serif',
-    marginBottom: 12,
-    marginTop: 12,
+    fontSize: 19,
+    fontWeight: '700',
+    color: COLORS.text,
+    fontFamily: SERIF_FONT,
+    marginBottom: 10,
+    marginTop: 10,
   },
-
   description: {
-    color: '#77766F',
+    color: COLORS.textSecondary,
     fontSize: 14,
-    lineHeight: 23,
+    lineHeight: 22,
   },
-
   infoCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: COLORS.surface,
     borderRadius: 15,
-    padding: 17,
-    marginTop: 22,
+    padding: 16,
+    marginTop: 20,
     borderWidth: 1,
-    borderColor: '#ECEAE3',
+    borderColor: COLORS.border,
   },
-
   infoItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 7,
+    paddingVertical: 6,
+    gap: 12,
   },
-
-  infoIcon: {
-    fontSize: 23,
-    marginRight: 14,
-  },
-
-  infoLabel: {
-    color: '#99958E',
-    fontSize: 11,
-    marginBottom: 4,
-  },
-
-  infoValue: {
-    color: '#263B39',
-    fontSize: 14,
-    fontWeight: '600',
-  },
-
-  divider: {
-    height: 1,
-    backgroundColor: '#ECEAE3',
-    marginVertical: 8,
-  },
-
-  mapPlaceholder: {
-    height: 140,
-    backgroundColor: '#E8EDE7',
-    borderRadius: 15,
+  infoIconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: COLORS.primarySoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
-
-  mapIcon: {
-    fontSize: 28,
+  infoLabel: {
+    color: COLORS.textMuted,
+    fontSize: 11,
+    marginBottom: 2,
   },
-
+  infoValue: {
+    color: COLORS.text,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  divider: {
+    height: 1,
+    backgroundColor: COLORS.borderLight,
+    marginVertical: 8,
+  },
+  mapPlaceholder: {
+    height: 130,
+    backgroundColor: COLORS.primarySoft,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#CEE4E8',
+  },
   mapText: {
-    color: '#263B39',
-    fontWeight: 'bold',
-    marginTop: 5,
+    color: COLORS.text,
+    fontWeight: '700',
+    marginTop: 6,
+    fontSize: 14,
   },
-
   mapSubtext: {
-    color: '#77766F',
-    fontSize: 10,
-    marginTop: 4,
+    color: COLORS.textSecondary,
+    fontSize: 11,
+    marginTop: 3,
   },
-
   notice: {
-    backgroundColor: '#EDF2ED',
+    backgroundColor: COLORS.surfaceAlt,
     borderRadius: 13,
     padding: 16,
     marginTop: 20,
   },
-
   noticeTitle: {
-    color: '#347F8C',
-    fontWeight: 'bold',
-    fontSize: 14,
-    marginBottom: 7,
+    color: COLORS.primary,
+    fontWeight: '700',
+    fontSize: 13.5,
+    marginBottom: 6,
   },
-
   noticeText: {
-    color: '#68736D',
-    fontSize: 12,
+    color: COLORS.textSecondary,
+    fontSize: 12.5,
     lineHeight: 19,
   },
-
   bottomContainer: {
     paddingHorizontal: 20,
     paddingVertical: 13,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: COLORS.surface,
     borderTopWidth: 1,
-    borderTopColor: '#EAE8E0',
+    borderTopColor: COLORS.border,
   },
-
   directionsButton: {
-    backgroundColor: '#347F8C',
+    backgroundColor: COLORS.primary,
     borderRadius: 13,
-    paddingVertical: 16,
+    paddingVertical: 15,
+    flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
   },
-
   directionsText: {
-    color: '#FFFFFF',
+    color: COLORS.white,
     fontSize: 15,
-    fontWeight: 'bold',
+    fontWeight: '700',
   },
 });

@@ -13,7 +13,12 @@ const http = require('http');
 const jwt = require('jsonwebtoken');
 const app = require('../server');
 const db = require('../config/db');
-const { JWT_SECRET } = require('../middleware/auth');
+const { JWT_SECRET, JWT_ISSUER, JWT_AUDIENCE } = require('../middleware/auth');
+
+function futureDateISO(daysFromNow) {
+  const d = new Date(Date.now() + daysFromNow * 86400000);
+  return d.toISOString().slice(0, 10);
+}
 
 let server;
 const PORT = 5566;
@@ -93,7 +98,7 @@ async function runTests() {
     const expiredToken = jwt.sign(
       { id: 4, email: 'amelia@example.com', role: 'guest' },
       JWT_SECRET,
-      { expiresIn: -10 }
+      { algorithm: 'HS256', issuer: JWT_ISSUER, audience: JWT_AUDIENCE, expiresIn: -10 }
     );
     const invalidToken = 'invalid.jwt.token';
 
@@ -123,10 +128,19 @@ async function runTests() {
     const publicRoomById = await request('GET', '/api/rooms/1');
     assert(publicRoomById.status === 200 && publicRoomById.body?.data?.id === 1, 'Public GET /api/rooms/1 returns 200');
 
-    const publicAllAvail = await request('GET', '/api/rooms/availability/check?checkIn=2026-08-01&checkOut=2026-08-03');
+    const checkInA = futureDateISO(40);
+    const checkOutA = futureDateISO(42);
+    const checkInB = futureDateISO(50);
+    const checkOutB = futureDateISO(52);
+    const checkInC = futureDateISO(65);
+    const checkOutC = futureDateISO(67);
+    const checkInD = futureDateISO(80);
+    const checkOutD = futureDateISO(81);
+
+    const publicAllAvail = await request('GET', `/api/rooms/availability/check?checkIn=${checkInA}&checkOut=${checkOutA}`);
     assert(publicAllAvail.status === 200, 'Public GET /api/rooms/availability/check returns 200');
 
-    const publicRoomAvail = await request('GET', '/api/rooms/1/availability?checkIn=2026-08-01&checkOut=2026-08-03');
+    const publicRoomAvail = await request('GET', `/api/rooms/1/availability?checkIn=${checkInA}&checkOut=${checkOutA}`);
     assert(publicRoomAvail.status === 200, 'Public GET /api/rooms/1/availability returns 200');
 
     const anonRoomStats = await request('GET', '/api/rooms/stats/overview');
@@ -181,8 +195,8 @@ async function runTests() {
     const anonCreateBooking = await request('POST', '/api/bookings', {
       room_id: 1,
       guest_name: 'Anon Guest',
-      check_in: '2026-09-01',
-      check_out: '2026-09-03',
+      check_in: checkInB,
+      check_out: checkOutB,
     });
     assert(anonCreateBooking.status === 401, 'Anonymous user cannot create a booking (401)');
 
@@ -215,8 +229,8 @@ async function runTests() {
         guest_email: 'spoofed@evil.com',
         guest_phone: '0771112222',
         guest_count: 2,
-        check_in: '2026-10-01',
-        check_out: '2026-10-03',
+        check_in: checkInC,
+        check_out: checkOutC,
         status: 'confirmed',
       },
       guestAmeliaToken
@@ -252,8 +266,8 @@ async function runTests() {
         room_id: 2,
         guest_name: 'Walk-in Guest',
         guest_email: 'walkin@example.com',
-        check_in: '2026-11-01',
-        check_out: '2026-11-02',
+        check_in: checkInD,
+        check_out: checkOutD,
         status: 'confirmed',
       },
       staffToken

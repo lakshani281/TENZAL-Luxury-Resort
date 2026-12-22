@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Header from '../components/layout/Header';
 import { useAuth } from '../context/AuthContext';
@@ -12,13 +12,16 @@ import {
   Check,
   X,
   Building,
+  Eye,
+  EyeOff,
+  AlertCircle,
+  RefreshCw,
 } from 'lucide-react';
 
 export default function SettingsPage() {
   const navigate = useNavigate();
   const { user, updateProfile, logout } = useAuth();
-  const toastContext = useToast();
-  const addToast = toastContext?.addToast || toastContext?.showToast || (() => {});
+  const { addToast } = useToast();
   const isAdmin = (user?.role || '').toLowerCase() === 'admin';
 
   const [activeTab, setActiveTab] = useState('My Account');
@@ -39,6 +42,11 @@ export default function SettingsPage() {
     newPassword: '',
     confirmPassword: '',
   });
+  const [showPasswords, setShowPasswords] = useState({
+    current: false,
+    next: false,
+    confirm: false,
+  });
   const [isSavingPassword, setIsSavingPassword] = useState(false);
 
   // Resort / About Us Content Form State
@@ -48,6 +56,8 @@ export default function SettingsPage() {
     content: '',
     status: 'published',
   });
+  const [aboutLoading, setAboutLoading] = useState(false);
+  const [aboutError, setAboutError] = useState(null);
   const [isSavingAbout, setIsSavingAbout] = useState(false);
 
   useEffect(() => {
@@ -62,28 +72,31 @@ export default function SettingsPage() {
     }
   }, [user]);
 
-  // Load About Content for Resort Profile tab (Admin only -> uses /api/about/manage)
-  useEffect(() => {
+  const loadAbout = useCallback(async () => {
     if (!isAdmin) return;
-    async function loadAbout() {
-      try {
-        const data = await aboutApi.getManageAboutContent();
-        if (data) {
-          setAboutForm({
-            title: data.title || '',
-            intro: data.intro || '',
-            content: data.content || '',
-            status: data.status || 'draft',
-          });
-        }
-      } catch (err) {
-        console.error('Failed to load about data:', err.message);
+    setAboutLoading(true);
+    setAboutError(null);
+    try {
+      const data = await aboutApi.getManageAboutContent();
+      if (data) {
+        setAboutForm({
+          title: data.title || '',
+          intro: data.intro || '',
+          content: data.content || '',
+          status: data.status || 'draft',
+        });
       }
+    } catch (err) {
+      setAboutError(err.message || 'Failed to load resort editorial content.');
+    } finally {
+      setAboutLoading(false);
     }
-    loadAbout();
   }, [isAdmin]);
 
-  // Save Profile Handler
+  useEffect(() => {
+    loadAbout();
+  }, [loadAbout]);
+
   const handleSaveProfile = async (e) => {
     e.preventDefault();
     setIsSavingProfile(true);
@@ -102,21 +115,23 @@ export default function SettingsPage() {
     }
   };
 
-  // Password Complexity
   const hasLength = passwordForm.newPassword.length >= 8;
   const hasUpper = /[A-Z]/.test(passwordForm.newPassword);
   const hasNumber = /[0-9]/.test(passwordForm.newPassword);
   const isMatch = passwordForm.newPassword && passwordForm.newPassword === passwordForm.confirmPassword;
 
-  // Change Password Handler
   const handleChangePassword = async (e) => {
     e.preventDefault();
     if (!hasLength || !hasUpper || !hasNumber) {
-      addToast('Password must be at least 8 chars with uppercase and number.', 'warning');
+      addToast('Password must be at least 8 characters with 1 uppercase letter and 1 number.', 'warning');
       return;
     }
     if (!isMatch) {
       addToast('New passwords do not match.', 'warning');
+      return;
+    }
+    if (passwordForm.currentPassword === passwordForm.newPassword) {
+      addToast('New password must be different from your current password.', 'warning');
       return;
     }
 
@@ -138,7 +153,6 @@ export default function SettingsPage() {
     }
   };
 
-  // Save Resort Profile / About Us Handler
   const handleSaveAbout = async (e) => {
     e.preventDefault();
     setIsSavingAbout(true);
@@ -163,11 +177,9 @@ export default function SettingsPage() {
     <div>
       <Header
         title="Settings"
-        subtitle="Manage your account and resort preferences"
-        searchPlaceholder="Search settings..."
+        subtitle="Manage your account, security credentials, and resort preferences"
       />
 
-      {/* Main Settings Split Layout (Matches Video Frame 068s) */}
       <div className="flex flex-col md:flex-row gap-6 items-start">
         {/* Left Vertical Sub-Navigation Tabs */}
         <div className="w-full md:w-60 bg-white rounded-3xl border border-gray-200/90 shadow-2xs p-3 space-y-1 shrink-0">
@@ -194,14 +206,12 @@ export default function SettingsPage() {
         </div>
 
         {/* Right Tab Content Card */}
-        <div className="flex-1 w-full bg-white rounded-3xl border border-gray-200/90 shadow-2xs p-8 sm:p-10">
-          {/* TAB 1: MY ACCOUNT (Pixel-match to Video 068s) */}
+        <div className="flex-1 w-full bg-white rounded-3xl border border-gray-200/90 shadow-2xs p-6 sm:p-10">
+          {/* TAB 1: MY ACCOUNT */}
           {activeTab === 'My Account' && (
             <div>
               <div className="mb-8">
-                <h3 className="font-serif text-2xl font-bold text-gray-900">
-                  My Account
-                </h3>
+                <h3 className="font-serif text-2xl font-bold text-gray-900">My Account</h3>
                 <p className="text-xs text-gray-400 mt-1">
                   Keep your information accurate and secure.
                 </p>
@@ -209,7 +219,6 @@ export default function SettingsPage() {
 
               <form onSubmit={handleSaveProfile} className="space-y-6 max-w-2xl">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-                  {/* Full Name */}
                   <div>
                     <label className="block text-xs font-semibold text-gray-700 mb-2">
                       Full Name
@@ -224,7 +233,6 @@ export default function SettingsPage() {
                     />
                   </div>
 
-                  {/* Email Address */}
                   <div>
                     <label className="block text-xs font-semibold text-gray-700 mb-2">
                       Email Address
@@ -239,7 +247,6 @@ export default function SettingsPage() {
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-                  {/* Role */}
                   <div>
                     <label className="block text-xs font-semibold text-gray-700 mb-2">
                       Role
@@ -252,7 +259,6 @@ export default function SettingsPage() {
                     />
                   </div>
 
-                  {/* Phone Number */}
                   <div>
                     <label className="block text-xs font-semibold text-gray-700 mb-2">
                       Phone Number
@@ -268,7 +274,6 @@ export default function SettingsPage() {
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-                  {/* Country */}
                   <div>
                     <label className="block text-xs font-semibold text-gray-700 mb-2">
                       Country
@@ -282,7 +287,6 @@ export default function SettingsPage() {
                     />
                   </div>
 
-                  {/* Address */}
                   <div>
                     <label className="block text-xs font-semibold text-gray-700 mb-2">
                       Address
@@ -297,7 +301,6 @@ export default function SettingsPage() {
                   </div>
                 </div>
 
-                {/* Form Buttons (Matches video: Cancel, Save Changes) */}
                 <div className="flex items-center justify-end gap-3 pt-6 border-t border-gray-100">
                   <button
                     type="button"
@@ -341,70 +344,91 @@ export default function SettingsPage() {
                 </p>
               </div>
 
-              <form onSubmit={handleSaveAbout} className="space-y-6 max-w-2xl">
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-2">
-                    Resort Title / Page Heading
-                  </label>
-                  <input
-                    type="text"
-                    value={aboutForm.title}
-                    onChange={(e) => setAboutForm({ ...aboutForm, title: e.target.value })}
-                    required
-                    className="w-full px-4 py-2.5 bg-white text-sm text-gray-800 rounded-xl border border-gray-200 focus:outline-hidden focus:ring-2 focus:ring-[#275965]/20 focus:border-[#275965]"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-2">
-                    Tagline / Intro Summary
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={aboutForm.intro}
-                    onChange={(e) => setAboutForm({ ...aboutForm, intro: e.target.value })}
-                    required
-                    className="w-full px-4 py-2.5 bg-white text-sm text-gray-800 rounded-xl border border-gray-200 focus:outline-hidden focus:ring-2 focus:ring-[#275965]/20 focus:border-[#275965]"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-2">
-                    About Us Content & Philosophy
-                  </label>
-                  <textarea
-                    rows={5}
-                    value={aboutForm.content}
-                    onChange={(e) => setAboutForm({ ...aboutForm, content: e.target.value })}
-                    required
-                    className="w-full px-4 py-2.5 bg-white text-sm text-gray-800 rounded-xl border border-gray-200 focus:outline-hidden focus:ring-2 focus:ring-[#275965]/20 focus:border-[#275965]"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-2">
-                    Publication Status
-                  </label>
-                  <select
-                    value={aboutForm.status}
-                    onChange={(e) => setAboutForm({ ...aboutForm, status: e.target.value })}
-                    className="w-48 px-3.5 py-2 text-xs font-medium bg-white rounded-xl border border-gray-200"
-                  >
-                    <option value="published">Published (Live)</option>
-                    <option value="draft">Draft (Review)</option>
-                  </select>
-                </div>
-
-                <div className="flex items-center justify-end gap-3 pt-6 border-t border-gray-100">
+              {aboutError && (
+                <div className="mb-6 bg-rose-50 border border-rose-200 text-rose-800 rounded-2xl p-4 flex items-center justify-between gap-4">
+                  <div className="flex items-center gap-3 text-sm">
+                    <AlertCircle className="w-5 h-5 text-rose-500 shrink-0" />
+                    <span>{aboutError}</span>
+                  </div>
                   <button
-                    type="submit"
-                    disabled={isSavingAbout}
-                    className="px-6 py-2.5 bg-[#275965] hover:bg-[#1e4852] text-white text-xs font-medium rounded-xl shadow-xs transition-all cursor-pointer disabled:opacity-60"
+                    type="button"
+                    onClick={loadAbout}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
                   >
-                    {isSavingAbout ? 'Saving Content...' : 'Save Resort Content'}
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Retry
                   </button>
                 </div>
-              </form>
+              )}
+
+              {aboutLoading ? (
+                <div className="py-8 text-sm text-gray-400">Loading resort editorial content...</div>
+              ) : (
+                <form onSubmit={handleSaveAbout} className="space-y-6 max-w-2xl">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-2">
+                      Resort Title / Page Heading
+                    </label>
+                    <input
+                      type="text"
+                      value={aboutForm.title}
+                      onChange={(e) => setAboutForm({ ...aboutForm, title: e.target.value })}
+                      required
+                      className="w-full px-4 py-2.5 bg-white text-sm text-gray-800 rounded-xl border border-gray-200 focus:outline-hidden focus:ring-2 focus:ring-[#275965]/20 focus:border-[#275965]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-2">
+                      Tagline / Intro Summary
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={aboutForm.intro}
+                      onChange={(e) => setAboutForm({ ...aboutForm, intro: e.target.value })}
+                      required
+                      className="w-full px-4 py-2.5 bg-white text-sm text-gray-800 rounded-xl border border-gray-200 focus:outline-hidden focus:ring-2 focus:ring-[#275965]/20 focus:border-[#275965]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-2">
+                      About Us Content & Philosophy
+                    </label>
+                    <textarea
+                      rows={5}
+                      value={aboutForm.content}
+                      onChange={(e) => setAboutForm({ ...aboutForm, content: e.target.value })}
+                      required
+                      className="w-full px-4 py-2.5 bg-white text-sm text-gray-800 rounded-xl border border-gray-200 focus:outline-hidden focus:ring-2 focus:ring-[#275965]/20 focus:border-[#275965]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-2">
+                      Publication Status
+                    </label>
+                    <select
+                      value={aboutForm.status}
+                      onChange={(e) => setAboutForm({ ...aboutForm, status: e.target.value })}
+                      className="w-48 px-3.5 py-2 text-xs font-medium bg-white rounded-xl border border-gray-200"
+                    >
+                      <option value="published">Published (Live)</option>
+                      <option value="draft">Draft (Review)</option>
+                    </select>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-3 pt-6 border-t border-gray-100">
+                    <button
+                      type="submit"
+                      disabled={isSavingAbout}
+                      className="px-6 py-2.5 bg-[#275965] hover:bg-[#1e4852] text-white text-xs font-medium rounded-xl shadow-xs transition-all cursor-pointer disabled:opacity-60"
+                    >
+                      {isSavingAbout ? 'Saving Content...' : 'Save Resort Content'}
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
           )}
 
@@ -412,11 +436,9 @@ export default function SettingsPage() {
           {activeTab === 'Change Password' && (
             <div>
               <div className="mb-8">
-                <h3 className="font-serif text-2xl font-bold text-gray-900">
-                  Change Password
-                </h3>
+                <h3 className="font-serif text-2xl font-bold text-gray-900">Change Password</h3>
                 <p className="text-xs text-gray-400 mt-1">
-                  Ensure your account is protected with a robust security passphrase.
+                  Updating your password revokes all existing sessions across devices.
                 </p>
               </div>
 
@@ -425,45 +447,77 @@ export default function SettingsPage() {
                   <label className="block text-xs font-semibold text-gray-700 mb-2">
                     Current Password
                   </label>
-                  <input
-                    type="password"
-                    value={passwordForm.currentPassword}
-                    onChange={(e) => setPasswordForm({ ...passwordForm, currentPassword: e.target.value })}
-                    placeholder="Enter current password"
-                    required
-                    className="w-full px-4 py-2.5 bg-white text-sm text-gray-800 rounded-xl border border-gray-200 focus:outline-hidden focus:ring-2 focus:ring-[#275965]/20 focus:border-[#275965]"
-                  />
+                  <div className="relative">
+                    <input
+                      type={showPasswords.current ? 'text' : 'password'}
+                      value={passwordForm.currentPassword}
+                      onChange={(e) => setPasswordForm({ ...passwordForm, currentPassword: e.target.value })}
+                      placeholder="Enter current password"
+                      required
+                      autoComplete="current-password"
+                      className="w-full pl-4 pr-10 py-2.5 bg-white text-sm text-gray-800 rounded-xl border border-gray-200 focus:outline-hidden focus:ring-2 focus:ring-[#275965]/20 focus:border-[#275965]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPasswords((p) => ({ ...p, current: !p.current }))}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 cursor-pointer"
+                      aria-label={showPasswords.current ? 'Hide current password' : 'Show current password'}
+                    >
+                      {showPasswords.current ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-gray-700 mb-2">
                     New Password
                   </label>
-                  <input
-                    type="password"
-                    value={passwordForm.newPassword}
-                    onChange={(e) => setPasswordForm({ ...passwordForm, newPassword: e.target.value })}
-                    placeholder="Min. 8 characters"
-                    required
-                    className="w-full px-4 py-2.5 bg-white text-sm text-gray-800 rounded-xl border border-gray-200 focus:outline-hidden focus:ring-2 focus:ring-[#275965]/20 focus:border-[#275965]"
-                  />
+                  <div className="relative">
+                    <input
+                      type={showPasswords.next ? 'text' : 'password'}
+                      value={passwordForm.newPassword}
+                      onChange={(e) => setPasswordForm({ ...passwordForm, newPassword: e.target.value })}
+                      placeholder="Min. 8 characters"
+                      required
+                      autoComplete="new-password"
+                      className="w-full pl-4 pr-10 py-2.5 bg-white text-sm text-gray-800 rounded-xl border border-gray-200 focus:outline-hidden focus:ring-2 focus:ring-[#275965]/20 focus:border-[#275965]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPasswords((p) => ({ ...p, next: !p.next }))}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 cursor-pointer"
+                      aria-label={showPasswords.next ? 'Hide new password' : 'Show new password'}
+                    >
+                      {showPasswords.next ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-gray-700 mb-2">
                     Confirm New Password
                   </label>
-                  <input
-                    type="password"
-                    value={passwordForm.confirmPassword}
-                    onChange={(e) => setPasswordForm({ ...passwordForm, confirmPassword: e.target.value })}
-                    placeholder="Repeat new password"
-                    required
-                    className="w-full px-4 py-2.5 bg-white text-sm text-gray-800 rounded-xl border border-gray-200 focus:outline-hidden focus:ring-2 focus:ring-[#275965]/20 focus:border-[#275965]"
-                  />
+                  <div className="relative">
+                    <input
+                      type={showPasswords.confirm ? 'text' : 'password'}
+                      value={passwordForm.confirmPassword}
+                      onChange={(e) => setPasswordForm({ ...passwordForm, confirmPassword: e.target.value })}
+                      placeholder="Repeat new password"
+                      required
+                      autoComplete="new-password"
+                      className="w-full pl-4 pr-10 py-2.5 bg-white text-sm text-gray-800 rounded-xl border border-gray-200 focus:outline-hidden focus:ring-2 focus:ring-[#275965]/20 focus:border-[#275965]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPasswords((p) => ({ ...p, confirm: !p.confirm }))}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 cursor-pointer"
+                      aria-label={showPasswords.confirm ? 'Hide confirm password' : 'Show confirm password'}
+                    >
+                      {showPasswords.confirm ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
 
-                {/* Password Criteria checklist */}
                 {passwordForm.newPassword && (
                   <div className="p-3 bg-gray-50 rounded-xl border border-gray-200/80 space-y-1 text-xs">
                     <p className="font-semibold text-gray-700 mb-1">Complexity Check:</p>
@@ -509,7 +563,7 @@ export default function SettingsPage() {
                   Access & Security Matrix
                 </h3>
                 <p className="text-xs text-gray-400 mt-1">
-                  Overview of role-based permissions and cryptographic token configuration.
+                  Overview of role-based permissions and session security controls.
                 </p>
               </div>
 
@@ -522,23 +576,25 @@ export default function SettingsPage() {
                   <ul className="space-y-2 text-gray-600">
                     <li className="flex items-start gap-2">
                       <span className="font-semibold text-gray-800">1. Administrator:</span>
-                      <span>Full system access, staff account creation, role assignment, and resort content configuration.</span>
+                      <span>Full system access, staff accounts, role assignment, food menu pricing, destinations, and resort editorial content.</span>
                     </li>
                     <li className="flex items-start gap-2">
                       <span className="font-semibold text-gray-800">2. Authorized Staff:</span>
-                      <span>Operational control for room availability, guest check-in, bookings, and kitchen food orders.</span>
+                      <span>Operational control for room availability, guest check-in/check-out, bookings, kitchen orders, and item availability toggles.</span>
                     </li>
                     <li className="flex items-start gap-2">
                       <span className="font-semibold text-gray-800">3. Guest Customer:</span>
-                      <span>Personal reservations, booking inquiry tracking, and self-profile maintenance.</span>
+                      <span>Mobile app access for room bookings, stay-verified in-room dining, saved itineraries, and self-profile maintenance.</span>
                     </li>
                   </ul>
                 </div>
 
                 <div className="p-4 bg-teal-50/70 border border-teal-100 rounded-2xl text-teal-900">
-                  <p className="font-bold mb-1">Cryptographic Token & Middleware Foundation:</p>
+                  <p className="font-bold mb-1">Cryptographic Session & Data Protection:</p>
                   <p className="text-teal-800/80 leading-relaxed">
-                    Protected by HMAC SHA-256 JWT sessions (7-day validity) and verified through parameterized PostgreSQL queries to prevent SQL injection and horizontal privilege escalation.
+                    Protected by HS256-pinned JWT access tokens with issuer/audience validation, rotating refresh tokens,
+                    server-side token revocation on logout and password change, bcrypt password hashing, and
+                    parameterized PostgreSQL queries.
                   </p>
                 </div>
               </div>

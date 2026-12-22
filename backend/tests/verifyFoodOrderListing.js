@@ -38,7 +38,7 @@ const jwt = require('jsonwebtoken');
 const foodDb = require('../config/db');
 const authDb = foodDb;
 const Order = require('../src/models/order.model');
-const { JWT_SECRET } = require('../middleware/auth');
+const { JWT_SECRET, JWT_ISSUER, JWT_AUDIENCE } = require('../middleware/auth');
 
 // Intercept authDb.query to provide instant, reliable user authentication without database waits
 const originalAuthDbQuery = authDb.query;
@@ -292,11 +292,11 @@ foodDb.query = async function (text, params) {
       }
     }
 
-    // Filter by date
-    if (sql.includes('DATE(created_at) = $')) {
-      const match = sql.match(/DATE\(created_at\) = \$(\d+)/);
+    // Filter by date (supports both sargable range and DATE() filter)
+    if (sql.includes('created_at >= $') || sql.includes('DATE(created_at) = $')) {
+      const match = sql.match(/created_at >= \$(\d+)/) || sql.match(/DATE\(created_at\) = \$(\d+)/);
       if (match) {
-        const dateStr = params[parseInt(match[1], 10) - 1];
+        const dateStr = String(params[parseInt(match[1], 10) - 1] || '').slice(0, 10);
         filtered = filtered.filter((o) => o.created_at.startsWith(dateStr));
       }
     }
@@ -362,23 +362,35 @@ foodDb.query = async function (text, params) {
   return { rows: [] };
 };
 
-// Mock Order.create for checkout verification
-Order.create = async function (data) {
+// Mock Order.createAuthorizedOrder for authenticated checkout verification
+Order.createAuthorizedOrder = async function ({
+  actorUserId,
+  requestedRoomNumber,
+  specialNote,
+  itemMap,
+}) {
+  const entries = itemMap instanceof Map ? Array.from(itemMap.entries()) : [];
   return {
     order_id: 199,
-    order_code: data.orderCode || 'ORD-20261121-NEW999',
-    room_number: data.roomNumber,
-    room_name: data.roomName,
-    customer_id: data.customerId,
-    special_note: data.specialNote,
-    subtotal: parseFloat(data.subtotal),
-    service_charge: parseFloat(data.serviceCharge),
-    total_amount: parseFloat(data.totalAmount),
+    order_code: 'ORD-20261121-NEW999AA',
+    room_id: 1,
+    room_number: requestedRoomNumber || 'Room 3',
+    room_name: 'Uva Valley View Room — Room 3',
+    customer_id: actorUserId,
+    special_note: specialNote || null,
+    subtotal: 2800.0,
+    service_charge: 280.0,
+    total_amount: 3080.0,
     status: 'Pending',
     estimated_delivery_minutes: 30,
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
-    items: data.items,
+    items: entries.map(([item_id, quantity]) => ({
+      item_id,
+      quantity,
+      unit_price: 2800.0,
+      line_total: 2800.0 * quantity,
+    })),
   };
 };
 
@@ -477,9 +489,14 @@ function httpRequest({ port, method, path, headers = {}, body = null }) {
   });
 }
 
-// Generate test JWT tokens
+// Generate test JWT tokens with pinned HS256 / issuer / audience
 function createToken({ id, role, role_id }) {
-  return jwt.sign({ id, role, role_id }, JWT_SECRET, { expiresIn: '1h' });
+  return jwt.sign({ id, role, role_id }, JWT_SECRET, {
+    algorithm: 'HS256',
+    issuer: JWT_ISSUER,
+    audience: JWT_AUDIENCE,
+    expiresIn: '1h',
+  });
 }
 
 const guest4Token = createToken({ id: 4, role: 'guest', role_id: 3 });
@@ -757,7 +774,7 @@ async function runTests() {
     // -------------------------------------------------------------------------
     console.log('\n--- TEST GROUP 4: Regression (Checkout, Single Order, Tracking) ---');
 
-    // 21. Anonymous checkout still works (POST /api/food/orders)
+    // 21. Anonymous checkout is blocked (POST /api/food/orders requires auth)
     const res21 = await httpRequest({
       port,
       method: 'POST',
@@ -768,8 +785,7 @@ async function runTests() {
         items: [{ item_id: 6, quantity: 1 }],
       },
     });
-    assert(res21.statusCode === 201, `Anonymous checkout returns HTTP 201 (got ${res21.statusCode})`);
-    assert(res21.data.data.customer_id === null, 'Anonymous order customer_id is null');
+    assert(res21.statusCode === 401, `Anonymous checkout blocked with HTTP 401 (got ${res21.statusCode})`);
 
     // 22. Authenticated checkout still works (customer_id = 4)
     const res22 = await httpRequest({

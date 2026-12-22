@@ -14,8 +14,7 @@ const EMPTY_CONTENT = {
 
 export default function ResortContentPage() {
   const { user } = useAuth();
-  const toastContext = useToast();
-  const addToast = toastContext?.addToast || toastContext?.showToast || (() => {});
+  const { addToast } = useToast();
 
   const [content, setContent] = useState(EMPTY_CONTENT);
   const [isLoading, setIsLoading] = useState(true);
@@ -82,8 +81,7 @@ export default function ResortContentPage() {
     <div>
       <Header
         title="Resort Content"
-        subtitle="Editorial copy, resort story, amenities and policies"
-        searchPlaceholder="Search content..."
+        subtitle="Editorial copy, resort story, amenities and publication status"
       />
 
       {error && (
@@ -111,8 +109,8 @@ export default function ResortContentPage() {
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Editor Form */}
-          <div className="lg:col-span-2 bg-white rounded-3xl border border-gray-200/90 shadow-2xs p-8">
-            <div className="flex items-center justify-between pb-6 mb-6 border-b border-gray-100">
+          <div className="lg:col-span-2 bg-white rounded-3xl border border-gray-200/90 shadow-2xs p-6 sm:p-8">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-6 mb-6 border-b border-gray-100">
               <div>
                 <h3 className="font-serif text-xl font-bold text-gray-900">
                   Resort Story & About Us Editor
@@ -175,7 +173,7 @@ export default function ResortContentPage() {
                 />
               </div>
 
-              <div className="flex items-center justify-between pt-4 border-t border-gray-100">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-gray-100">
                 <div className="flex items-center gap-2">
                   <label className="text-xs font-semibold text-gray-600">Status:</label>
                   <select
@@ -210,7 +208,7 @@ export default function ResortContentPage() {
           </div>
 
           {/* Live Guest Preview Card */}
-          <div className="bg-white rounded-3xl border border-gray-200/90 shadow-2xs p-8 flex flex-col justify-between">
+          <div className="bg-white rounded-3xl border border-gray-200/90 shadow-2xs p-6 sm:p-8 flex flex-col justify-between">
             <div>
               <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-[#245d6a] mb-4">
                 <Eye className="w-4 h-4" />

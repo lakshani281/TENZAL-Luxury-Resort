@@ -1,39 +1,89 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import authApi from '../api/authApi';
 import userApi from '../api/userApi';
+import { clearStoredAuthSession } from '../api/client';
 
 const AuthContext = createContext(null);
+const STAFF_ROLES = new Set(['admin', 'staff']);
+
+function readStorage(key) {
+  try {
+    return sessionStorage.getItem(key) || localStorage.getItem(key);
+  } catch {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  }
+}
+
+function writeSession(user, token, refreshToken, rememberMe = true) {
+  clearStoredAuthSession();
+  const targetStorage = rememberMe ? localStorage : sessionStorage;
+  try {
+    targetStorage.setItem('tenzal_token', token);
+    targetStorage.setItem('tenzal_user', JSON.stringify(user));
+    if (refreshToken) {
+      targetStorage.setItem('tenzal_refresh_token', refreshToken);
+    }
+  } catch {
+    // Fallback to localStorage if sessionStorage unavailable
+    localStorage.setItem('tenzal_token', token);
+    localStorage.setItem('tenzal_user', JSON.stringify(user));
+  }
+}
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => {
     try {
-      const savedUser = localStorage.getItem('tenzal_user');
+      const savedUser = readStorage('tenzal_user');
       return savedUser ? JSON.parse(savedUser) : null;
     } catch {
       return null;
     }
   });
-  const [token, setToken] = useState(() => localStorage.getItem('tenzal_token') || null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [token, setToken] = useState(() => readStorage('tenzal_token') || null);
+  // Dedicated initialization state so login() submissions NEVER unmount LoginPage
+  const [isInitializing, setIsInitializing] = useState(true);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Initialize and verify authentication on app launch
   useEffect(() => {
+    let active = true;
     async function initAuth() {
-      const storedToken = localStorage.getItem('tenzal_token');
+      const storedToken = readStorage('tenzal_token');
       if (storedToken) {
         try {
           const userData = await authApi.getMe();
-          setUser(userData);
-          localStorage.setItem('tenzal_user', JSON.stringify(userData));
+          if (!active) return;
+          const roleLower = String(userData?.role || '').toLowerCase();
+          if (!STAFF_ROLES.has(roleLower)) {
+            clearStoredAuthSession();
+            setUser(null);
+            setToken(null);
+          } else {
+            setUser(userData);
+            const target = sessionStorage.getItem('tenzal_token') ? sessionStorage : localStorage;
+            try {
+              target.setItem('tenzal_user', JSON.stringify(userData));
+            } catch {
+              // Ignore storage errors
+            }
+          }
         } catch (err) {
-          console.warn('[AuthContext] Session initialization check failed:', err.message);
-          localStorage.removeItem('tenzal_token');
-          localStorage.removeItem('tenzal_user');
-          setUser(null);
-          setToken(null);
+          if (!active) return;
+          const isAuthFailure =
+            err?.status === 401 || (err?.status === 403 && err?.code === 'ACCOUNT_DEACTIVATED');
+          if (isAuthFailure) {
+            clearStoredAuthSession();
+            setUser(null);
+            setToken(null);
+          }
+          // Preserve cached session on transient network/503 outages instead of logging staff out
         }
       }
-      setIsLoading(false);
+      if (active) setIsInitializing(false);
     }
 
     initAuth();
@@ -44,41 +94,40 @@ export function AuthProvider({ children }) {
     };
     if (typeof window !== 'undefined') {
       window.addEventListener('tenzal:auth-expired', handleAuthExpired);
-      return () => window.removeEventListener('tenzal:auth-expired', handleAuthExpired);
+      return () => {
+        active = false;
+        window.removeEventListener('tenzal:auth-expired', handleAuthExpired);
+      };
     }
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const login = async (email, password) => {
-    setIsLoading(true);
+  const login = async (email, password, { rememberMe = true } = {}) => {
+    setIsSubmitting(true);
     try {
       const res = await authApi.login({ email, password });
-      const { user: loggedInUser, token: authToken } = res.data;
+      const { user: loggedInUser, token: authToken, refresh_token: refreshToken } = res.data;
 
-      localStorage.setItem('tenzal_token', authToken);
-      localStorage.setItem('tenzal_user', JSON.stringify(loggedInUser));
+      // Enforce staff/admin role BEFORE persisting session so guests are never deadlocked
+      const roleLower = String(loggedInUser?.role || '').toLowerCase();
+      if (!STAFF_ROLES.has(roleLower)) {
+        clearStoredAuthSession();
+        const roleErr = new Error(
+          'Access restricted to authorized resort staff and administrators. Resort guests should sign in via the TENZAL mobile application.'
+        );
+        roleErr.status = 403;
+        roleErr.code = 'ADMIN_PORTAL_ROLE_REQUIRED';
+        throw roleErr;
+      }
 
+      writeSession(loggedInUser, authToken, refreshToken, rememberMe);
       setToken(authToken);
       setUser(loggedInUser);
       return loggedInUser;
     } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const register = async (userData) => {
-    setIsLoading(true);
-    try {
-      const res = await authApi.register(userData);
-      const { user: registeredUser, token: authToken } = res.data;
-
-      localStorage.setItem('tenzal_token', authToken);
-      localStorage.setItem('tenzal_user', JSON.stringify(registeredUser));
-
-      setToken(authToken);
-      setUser(registeredUser);
-      return registeredUser;
-    } finally {
-      setIsLoading(false);
+      setIsSubmitting(false);
     }
   };
 
@@ -88,8 +137,7 @@ export function AuthProvider({ children }) {
     } catch {
       // Ignore
     } finally {
-      localStorage.removeItem('tenzal_token');
-      localStorage.removeItem('tenzal_user');
+      clearStoredAuthSession();
       setUser(null);
       setToken(null);
     }
@@ -98,7 +146,12 @@ export function AuthProvider({ children }) {
   const updateProfile = async (profileData) => {
     const updated = await userApi.updateProfile(profileData);
     setUser(updated);
-    localStorage.setItem('tenzal_user', JSON.stringify(updated));
+    try {
+      const target = sessionStorage.getItem('tenzal_token') ? sessionStorage : localStorage;
+      target.setItem('tenzal_user', JSON.stringify(updated));
+    } catch {
+      // Ignore
+    }
     return updated;
   };
 
@@ -106,7 +159,12 @@ export function AuthProvider({ children }) {
     try {
       const freshUser = await authApi.getMe();
       setUser(freshUser);
-      localStorage.setItem('tenzal_user', JSON.stringify(freshUser));
+      try {
+        const target = sessionStorage.getItem('tenzal_token') ? sessionStorage : localStorage;
+        target.setItem('tenzal_user', JSON.stringify(freshUser));
+      } catch {
+        // Ignore
+      }
       return freshUser;
     } catch {
       return null;
@@ -117,9 +175,10 @@ export function AuthProvider({ children }) {
     user,
     token,
     isAuthenticated: Boolean(token && user),
-    isLoading,
+    isLoading: isInitializing,
+    isInitializing,
+    isSubmitting,
     login,
-    register,
     logout,
     updateProfile,
     refreshUser,
