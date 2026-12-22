@@ -158,8 +158,10 @@ async function run() {
       )
     );
     assert(
-      guestHtml.includes('Access Restricted') && !guestHtml.includes('PROTECTED_ADMIN_CONTENT'),
-      'Authenticated guest is blocked with Access Restricted'
+      guestHtml.includes('Access Restricted') &&
+        guestHtml.includes('Sign Out') &&
+        !guestHtml.includes('PROTECTED_ADMIN_CONTENT'),
+      'Authenticated guest is blocked with Access Restricted and given a Sign Out escape hatch'
     );
 
     // 6. Header & Sidebar display authenticated user details
@@ -192,24 +194,40 @@ async function run() {
     const srcRoot = path.resolve(import.meta.dirname, '..', 'src');
     const appSrc = fs.readFileSync(path.join(srcRoot, 'App.jsx'), 'utf8');
     const authCtxSrc = fs.readFileSync(path.join(srcRoot, 'context', 'AuthContext.jsx'), 'utf8');
+    const clientSrc = fs.readFileSync(path.join(srcRoot, 'api', 'client.js'), 'utf8');
     const sidebarSrc = fs.readFileSync(path.join(srcRoot, 'components', 'layout', 'Sidebar.jsx'), 'utf8');
+    const loginSrc = fs.readFileSync(path.join(srcRoot, 'pages', 'LoginPage.jsx'), 'utf8');
+    const customersSrc = fs.readFileSync(path.join(srcRoot, 'pages', 'CustomersPage.jsx'), 'utf8');
 
     assert(
       appSrc.includes('<AuthProvider>') &&
         appSrc.includes('path="/login"') &&
+        appSrc.includes('path="/forgot-password"') &&
+        appSrc.includes('path="/reset-password"') &&
+        appSrc.includes('<FoodMenuPage />') &&
+        appSrc.includes('<DestinationsPage />') &&
         appSrc.includes('PublicLoginRoute') &&
-        appSrc.includes('allowedRoles={[\'admin\', \'staff\']}'),
-      'App.jsx wires AuthProvider, /login PublicLoginRoute, and ProtectedRoute for admin/staff'
+        appSrc.includes("allowedRoles={['admin', 'staff']}"),
+      'App.jsx wires AuthProvider, password recovery, FoodMenuPage, DestinationsPage, and ProtectedRoute'
     );
     assert(
       authCtxSrc.includes('authApi.getMe()') &&
-        authCtxSrc.includes("localStorage.removeItem('tenzal_token')") &&
-        authCtxSrc.includes("localStorage.removeItem('tenzal_user')"),
-      'AuthContext.jsx verifies session via /auth/me on refresh and clears invalid/expired tokens and logout state'
+        authCtxSrc.includes('clearStoredAuthSession') &&
+        authCtxSrc.includes('isInitializing') &&
+        authCtxSrc.includes('ADMIN_PORTAL_ROLE_REQUIRED') &&
+        clientSrc.includes("localStorage.removeItem('tenzal_token')") &&
+        clientSrc.includes("localStorage.removeItem('tenzal_user')"),
+      'AuthContext.jsx separates initialization from login submission, blocks guest logins, verifies /auth/me, and clears stored sessions'
     );
     assert(
       sidebarSrc.includes('await logout()') && sidebarSrc.includes("navigate('/login', { replace: true })"),
       'Sidebar.jsx clears auth via logout() and redirects to /login'
+    );
+    assert(
+      !loginSrc.includes('Student ID') &&
+        !customersSrc.includes('Verified Guest') &&
+        !customersSrc.includes('Preferred Guest'),
+      'Web Admin removes academic Student ID text and hardcoded Verified Guest / VIP labels'
     );
   } finally {
     await vite.close();

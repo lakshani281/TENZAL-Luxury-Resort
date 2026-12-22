@@ -36,7 +36,7 @@ const jwt = require('jsonwebtoken');
 // 1. Safe In-Memory Mocking for Database & Order Model
 const foodDb = require('../config/db');
 const Order = require('../src/models/order.model');
-const { JWT_SECRET } = require('../middleware/auth');
+const { JWT_SECRET, JWT_ISSUER, JWT_AUDIENCE } = require('../middleware/auth');
 
 // In-Memory store for orders
 let orderSequence = 100;
@@ -112,6 +112,70 @@ Order.create = async function (data) {
   return orderRecord;
 };
 
+// Mock Order.createAuthorizedOrder in-memory (mirrors transactional stay-verified checkout)
+const MOCK_ROOM_MAP = {
+  '3': { id: 1, room_number: '3', name: 'Uva Valley View Room' },
+  '4': { id: 2, room_number: '4', name: 'Bridal Suite, Uva Valley' },
+  '5': { id: 3, room_number: '5', name: 'Indian Ocean View Room' },
+};
+Order.createAuthorizedOrder = async function ({
+  actorUserId,
+  actorRole,
+  requestedRoomId,
+  requestedRoomNumber,
+  specialNote,
+  itemMap,
+}) {
+  const normNum = String(requestedRoomNumber || '').replace(/^room\s*/i, '').trim();
+  const room =
+    (requestedRoomId ? Object.values(MOCK_ROOM_MAP).find((r) => r.id === Number(requestedRoomId)) : null) ||
+    MOCK_ROOM_MAP[normNum];
+  if (!room) {
+    const err = new Error('Selected delivery room does not exist.');
+    err.status = 404;
+    err.code = 'ROOM_NOT_FOUND';
+    throw err;
+  }
+
+  // Enforce stay authorization in mock: Guest 4 owns Room 4 & Room 3 in this unit mock; Guest 5 owns Room 5
+  const isStaff = actorRole === 'staff' || actorRole === 'admin';
+  if (!isStaff && Number(actorUserId) === 5 && room.id !== 3) {
+    const err = new Error('You do not have an active reservation for this room.');
+    err.status = 403;
+    err.code = 'ROOM_DELIVERY_UNAUTHORIZED';
+    throw err;
+  }
+
+  const entries = itemMap instanceof Map ? Array.from(itemMap.entries()) : [];
+  const normalizedItems = entries.map(([itemId, quantity], idx) => {
+    const unitPrice = parseFloat(MOCK_FOOD_ITEM.price);
+    return {
+      order_detail_id: idx + 1,
+      item_id: itemId,
+      item_name: MOCK_FOOD_ITEM.name,
+      unit_price: unitPrice,
+      quantity,
+      line_total: unitPrice * quantity,
+    };
+  });
+  const subtotal = normalizedItems.reduce((s, i) => s + i.line_total, 0);
+  const serviceCharge = Math.round(subtotal * 0.1 * 100) / 100;
+  const totalAmount = subtotal + serviceCharge;
+
+  return Order.create({
+    orderCode: `ORD-20261222-${String(orderSequence + 1).padStart(4, '0')}ABCD`,
+    roomId: room.id,
+    roomNumber: `Room ${room.room_number}`,
+    roomName: `${room.name} — Room ${room.room_number}`,
+    customerId: actorUserId,
+    specialNote: specialNote || null,
+    subtotal,
+    serviceCharge,
+    totalAmount,
+    estimatedDeliveryMinutes: 30,
+    items: normalizedItems,
+  });
+};
 // Mock Order.findById in-memory
 const originalOrderFindById = Order.findById;
 Order.findById = async function (orderId) {
@@ -301,23 +365,45 @@ async function runTestSuite() {
   const expiredToken = jwt.sign(
     { id: 4, email: 'amelia@example.com', role: 'guest', role_id: 3 },
     JWT_SECRET,
-    { expiresIn: -10 } // Expired 10 seconds ago
+    { algorithm: 'HS256', issuer: JWT_ISSUER, audience: JWT_AUDIENCE, expiresIn: -10 }
   );
   const invalidToken = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.invalidpayload.tamperedsignature';
 
   console.log('\n--- Step B: In-Room Dining Checkout Authentication & Identity ---');
 
-  // Test 1: Anonymous checkout succeeds with customer_id = null
+  // Test 1: Anonymous checkout is strictly REJECTED with 401 Unauthorized (Phase 2.1 security fix)
   const anonCheckout = await request('POST', '/api/food/orders', {
     room_number: 'Room 3',
     room_name: 'Uva Valley View Room — Room 3',
     special_note: 'Guest ordering anonymously from room tablet',
     items: [{ item_id: 6, quantity: 1 }],
   });
-  assert(anonCheckout.status === 201, 'Test 1: Anonymous checkout succeeds with 201 Created');
-  assert(anonCheckout.body.data.customer_id === null, 'Test 1: Anonymous order has customer_id = null');
-  const anonOrderId = anonCheckout.body.data.order_id;
-  const anonOrderCode = anonCheckout.body.data.order_code;
+  assert(anonCheckout.status === 401, 'Test 1: Anonymous food checkout is strictly rejected with 401 Unauthorized');
+
+  // Test 1b: Unauthorized guest ordering for another guest's room is rejected with 403
+  const crossRoomAttempt = await request(
+    'POST',
+    '/api/food/orders',
+    {
+      room_number: 'Room 3',
+      items: [{ item_id: 6, quantity: 1 }],
+    },
+    guestBToken
+  );
+  assert(crossRoomAttempt.status === 403, 'Test 1b: Guest ordering for unauthorized room is rejected with 403 Forbidden');
+
+  // Staff-assisted order for Room 3 (verified staff ordering permission)
+  const staffRoomOrder = await request(
+    'POST',
+    '/api/food/orders',
+    {
+      room_number: 'Room 3',
+      items: [{ item_id: 6, quantity: 1 }],
+    },
+    staffToken
+  );
+  assert(staffRoomOrder.status === 201, 'Test 1c: Staff-assisted food order succeeds with 201 Created');
+  const anonOrderCode = staffRoomOrder.body.data.order_code;
 
   // Test 2: Authenticated guest checkout stores verified user ID
   const authCheckout = await request(
@@ -401,7 +487,7 @@ async function runTestSuite() {
   const deactivatedToken = jwt.sign(
     { id: 3, email: 'mfernando@tenzal.com', role: 'staff', role_id: 2 },
     JWT_SECRET,
-    { expiresIn: '1h' }
+    { algorithm: 'HS256', issuer: JWT_ISSUER, audience: JWT_AUDIENCE, expiresIn: '1h' }
   );
   const deactivatedCheckout = await request(
     'POST',

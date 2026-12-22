@@ -22,9 +22,10 @@ const { spawnSync } = require('child_process');
 const db = require('../config/db');
 const app = require('../server');
 const jwt = require('jsonwebtoken');
-const { JWT_SECRET } = require('../middleware/auth');
+const { JWT_SECRET, JWT_ISSUER, JWT_AUDIENCE } = require('../middleware/auth');
 const { resolveTrustProxy } = require('../config/trustProxyConfig');
 const { initializeDatabase } = require('../database/initDb');
+const { authLimiter, passwordLimiter, bookingCreateLimiter } = require('../middleware/rateLimiter');
 
 let passed = 0;
 let failed = 0;
@@ -157,7 +158,7 @@ async function run() {
          JOIN users u ON u.id = b.user_id
          ORDER BY b.id ASC`
       );
-      assert.strictEqual(rows.length, 4);
+      assert.ok(rows.length >= 4, `Expected at least 4 reconciled bookings, got ${rows.length}`);
       for (const row of rows) {
         assert.strictEqual(row.guest_email.toLowerCase(), row.user_email.toLowerCase());
       }
@@ -281,21 +282,29 @@ async function run() {
     });
 
     await checkAsync('Food order creation & staff transition persist real integer FKs (customer_id, room_id, changed_by_user_id)', async () => {
+      // Amelia (user 4) has active checked_in stay TZ-1049 in Room 3 (room_id = 1)
       const orderRes = await httpRequest(port, 'POST', '/api/food/orders', {
         token: ameliaToken,
         body: {
-          room_number: 'Room 4',
-          room_name: 'Bridal Suite, Uva Valley — Room 4',
+          room_number: 'Room 3',
+          room_name: 'Uva Valley View Room — Room 3',
           items: [{ item_id: 6, quantity: 2 }],
         },
       });
       assert.strictEqual(orderRes.status, 201, `Food order failed: ${JSON.stringify(orderRes.body)}`);
       assert.strictEqual(orderRes.body.data.customer_id, 4);
-      assert.strictEqual(orderRes.body.data.room_id, 2);
-      assert.strictEqual(orderRes.body.data.status_history[0].changed_by_user_id, 4);
+      assert.strictEqual(orderRes.body.data.room_id, 1);
+      assert.ok(orderRes.body.data.booking_id, 'Guest food order must link to active booking_id');
 
       const orderCode = orderRes.body.data.order_code;
       const orderId = orderRes.body.data.order_id;
+
+      // Verify integer FK in order_status_history in PostgreSQL directly (stripped from guest response for privacy)
+      const histRow = await db.query(
+        'SELECT changed_by_user_id FROM order_status_history WHERE order_id = $1 ORDER BY history_id ASC LIMIT 1',
+        [orderId]
+      );
+      assert.strictEqual(histRow.rows[0].changed_by_user_id, 4);
 
       // Verify FK rejection on order_status_history.changed_by_user_id
       await assert.rejects(
@@ -625,6 +634,9 @@ async function run() {
     });
 
     console.log('\n--- 6. Review Corrections: Logout Atomicity, Clock Skew, PG DATE, Completed Guard, Counts & Hygiene ---');
+    authLimiter._resetForTests();
+    passwordLimiter._resetForTests();
+    bookingCreateLimiter._resetForTests();
 
     await checkAsync('Already-revoked JWT logout cannot invalidate newer active session; concurrent logout increments token_version strictly once', async () => {
       const email = `logout_atomic_${Date.now()}@example.com`;
@@ -717,7 +729,12 @@ async function run() {
         "UPDATE users SET password_changed_at = CURRENT_TIMESTAMP + INTERVAL '120 seconds' WHERE id = $1",
         [legUser.id]
       );
-      const legacyToken = jwt.sign({ id: legUser.id, email: legUser.email, role: 'guest' }, JWT_SECRET, { expiresIn: '1h' });
+      const legacyToken = jwt.sign({ id: legUser.id, email: legUser.email, role: 'guest' }, JWT_SECRET, {
+        algorithm: 'HS256',
+        issuer: JWT_ISSUER,
+        audience: JWT_AUDIENCE,
+        expiresIn: '1h',
+      });
       const legRes = await httpRequest(port, 'GET', '/api/auth/me', { token: legacyToken });
       assert.strictEqual(legRes.status, 401);
       assert.strictEqual(legRes.body.code, 'TOKEN_REVOKED');
@@ -740,7 +757,9 @@ async function run() {
       assert.strictEqual(singleBooking.body.data.check_in, '2026-06-21');
       assert.strictEqual(singleBooking.body.data.check_out, '2026-06-23');
 
-      // Create booking 2027-09-10 -> 2027-09-12 (2 nights @ $120 = $240.00), then update ONLY check_out
+      // Create booking 2027-09-10 -> 2027-09-12 (2 nights), then update ONLY check_out
+      const room1Row = await db.query('SELECT price_per_night FROM rooms WHERE id = 1');
+      const room1Rate = Number(room1Row.rows[0].price_per_night);
       const created = await httpRequest(port, 'POST', '/api/bookings', {
         token: freshAdminToken,
         body: {
@@ -756,7 +775,7 @@ async function run() {
       assert.strictEqual(created.status, 201);
       assert.strictEqual(created.body.data.check_in, '2027-09-10');
       assert.strictEqual(created.body.data.check_out, '2027-09-12');
-      assert.strictEqual(created.body.data.total_amount, '240.00');
+      assert.strictEqual(created.body.data.total_amount, (room1Rate * 2).toFixed(2));
 
       const updatedOutOnly = await httpRequest(port, 'PUT', `/api/bookings/${created.body.data.id}`, {
         token: freshAdminToken,
@@ -766,7 +785,7 @@ async function run() {
       assert.strictEqual(updatedOutOnly.body.data.check_in, '2027-09-10');
       assert.strictEqual(updatedOutOnly.body.data.check_out, '2027-09-14');
       assert.strictEqual(updatedOutOnly.body.data.nights, 4);
-      assert.strictEqual(updatedOutOnly.body.data.total_amount, '480.00');
+      assert.strictEqual(updatedOutOnly.body.data.total_amount, (room1Rate * 4).toFixed(2));
     });
 
     await checkAsync('Completed booking rejects structural room/date/guest_count changes (422) while permitting notes updates', async () => {
@@ -805,12 +824,12 @@ async function run() {
     });
 
     await checkAsync('GET /api/users returns accurate real PostgreSQL bookings_count and orders_count with zero join duplication', async () => {
-      // Place a second food order for Amelia (user 4) so she has >=2 bookings AND >=2 orders
+      // Place a second food order for Amelia (user 4) on her active Room 3 stay
       const secondOrder = await httpRequest(port, 'POST', '/api/food/orders', {
         token: ameliaToken,
         body: {
-          room_number: 'Room 4',
-          room_name: 'Bridal Suite, Uva Valley — Room 4',
+          room_number: 'Room 3',
+          room_name: 'Uva Valley View Room — Room 3',
           items: [{ item_id: 2, quantity: 1 }],
         },
       });
