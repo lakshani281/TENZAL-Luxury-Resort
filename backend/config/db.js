@@ -18,6 +18,7 @@
  */
 
 const { Pool, types } = require('pg');
+const { isProductionHardened } = require('./envConfig');
 
 // Preserve PostgreSQL DATE (OID 1082) columns as canonical 'YYYY-MM-DD' strings
 // instead of local-timezone JS Date objects (prevents UTC+ off-by-one date shifts).
@@ -71,7 +72,7 @@ function resolveSslConfig(env = process.env) {
     return false;
   }
 
-  const isProduction = env.NODE_ENV === 'production';
+  const isProduction = isProductionHardened(env);
   const databaseUrl = (env.DATABASE_URL || '').trim();
   const urlRequiresSsl = databaseUrl ? hasSslModeInUrl(databaseUrl) : false;
   const sslEnabled = dbSsl === 'true' || isProduction || urlRequiresSsl;
@@ -96,13 +97,13 @@ function resolveSslConfig(env = process.env) {
  * Never embeds credentials or connection strings in error messages.
  */
 function buildPoolConfig(env = process.env) {
-  const isProduction = env.NODE_ENV === 'production';
+  const isProduction = isProductionHardened(env);
   const wantsMemory = (env.DB_USE_MEMORY || '').trim().toLowerCase() === 'true';
 
   if (wantsMemory) {
     if (isProduction) {
       throw new Error(
-        'DB_USE_MEMORY=true is not permitted when NODE_ENV=production. Production requires PostgreSQL.'
+        'DB_USE_MEMORY=true is not permitted when NODE_ENV=production or outside explicit development/test environments. Production requires PostgreSQL.'
       );
     }
     return {
@@ -154,9 +155,18 @@ function buildPoolConfig(env = process.env) {
   const port = parsePort(env.DB_PORT, 5432);
   const password = env.DB_PASSWORD !== undefined ? env.DB_PASSWORD : '';
 
+  const allowEmptyPassword =
+    (env.DB_ALLOW_EMPTY_PASSWORD || '').trim().toLowerCase() === 'true';
+
   if (isProduction && (!host || !user || !database)) {
     throw new Error(
       'Missing required PostgreSQL configuration in production. Provide DATABASE_URL or DB_HOST, DB_USER, and DB_NAME.'
+    );
+  }
+
+  if (isProduction && !allowEmptyPassword && String(password).trim() === '') {
+    throw new Error(
+      'Missing required DB_PASSWORD in production PostgreSQL configuration. Provide DATABASE_URL or set DB_PASSWORD.'
     );
   }
 

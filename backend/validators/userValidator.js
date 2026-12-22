@@ -1,6 +1,6 @@
 /**
  * Input Validators for User & Profile Management
- * TENZAL Luxury Resort - User Management Module | Student ID: 22CIS0274
+ * TENZAL Luxury Resort
  */
 
 const { isPlainObject, isSafeHttpUrl, isValidDateString } = require('./commonValidator');
@@ -9,6 +9,7 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_REGEX = /^[\d\s+\-().]{6,25}$/;
 const VALID_ROLES = ['admin', 'staff', 'guest'];
 const ADMIN_UPDATE_ALLOWED_FIELDS = ['name', 'email', 'role', 'phone', 'country', 'address', 'is_active'];
+const MAX_EMAIL_LEN = 150;
 
 function validateUpdateProfile(data) {
   const errors = [];
@@ -74,14 +75,19 @@ function validateCreateUser(data) {
     return { isValid: false, errors: ['Request body must be a JSON object.'] };
   }
 
-  const { name, email, password, role } = data;
+  const { name, email, password, role, phone, country, address } = data;
 
   if (!name || typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 100) {
     errors.push('Full name is required (2 to 100 characters).');
   }
 
-  if (!email || typeof email !== 'string' || email.length > 254 || !EMAIL_REGEX.test(email.trim())) {
-    errors.push('A valid email address is required.');
+  if (
+    !email ||
+    typeof email !== 'string' ||
+    email.trim().length > MAX_EMAIL_LEN ||
+    !EMAIL_REGEX.test(email.trim())
+  ) {
+    errors.push(`A valid email address (up to ${MAX_EMAIL_LEN} characters) is required.`);
   }
 
   if (!password || typeof password !== 'string' || password.length < 8 || password.length > 128) {
@@ -96,8 +102,26 @@ function validateCreateUser(data) {
   }
 
   if (role !== undefined) {
-    if (typeof role !== 'string' || !VALID_ROLES.includes(role.toLowerCase())) {
+    if (typeof role !== 'string' || !VALID_ROLES.includes(role.trim().toLowerCase())) {
       errors.push(`Role must be one of: ${VALID_ROLES.join(', ')}.`);
+    }
+  }
+
+  if (phone !== undefined && phone !== null && phone !== '') {
+    if (typeof phone !== 'string' || !PHONE_REGEX.test(phone.trim())) {
+      errors.push('Phone number contains invalid characters.');
+    }
+  }
+
+  if (country !== undefined && country !== null && country !== '') {
+    if (typeof country !== 'string' || country.length > 100) {
+      errors.push('Country name must be a string under 100 characters.');
+    }
+  }
+
+  if (address !== undefined && address !== null && address !== '') {
+    if (typeof address !== 'string' || address.length > 300) {
+      errors.push('Address must be a string under 300 characters.');
     }
   }
 
@@ -132,8 +156,12 @@ function validateAdminUpdateUser(data) {
   }
 
   if (email !== undefined) {
-    if (typeof email !== 'string' || email.length > 254 || !EMAIL_REGEX.test(email.trim())) {
-      errors.push('Email must be a valid email address.');
+    if (
+      typeof email !== 'string' ||
+      email.trim().length > MAX_EMAIL_LEN ||
+      !EMAIL_REGEX.test(email.trim())
+    ) {
+      errors.push(`Email must be a valid email address (up to ${MAX_EMAIL_LEN} characters).`);
     }
   }
 
@@ -180,7 +208,7 @@ function validateRoleUpdate(data) {
   }
 
   const { role } = data;
-  if (!role || typeof role !== 'string' || !VALID_ROLES.includes(role.toLowerCase())) {
+  if (!role || typeof role !== 'string' || !VALID_ROLES.includes(role.trim().toLowerCase())) {
     errors.push(`Role must be one of: ${VALID_ROLES.join(', ')}.`);
   }
 
