@@ -1,4 +1,3 @@
-
 export default function StatusBadge({ status }) {
   if (typeof status !== 'string' || !status.trim()) return null;
 
@@ -8,6 +7,8 @@ export default function StatusBadge({ status }) {
     active: ['bg-emerald-50 text-emerald-800 border-emerald-200/80', 'bg-emerald-500', 'Active'],
     available: ['bg-emerald-50 text-emerald-800 border-emerald-200/80', 'bg-emerald-500', 'Available'],
     confirmed: ['bg-emerald-50 text-emerald-800 border-emerald-200/80', 'bg-emerald-500', 'Confirmed'],
+    checked_in: ['bg-teal-50 text-teal-800 border-teal-200/80', 'bg-teal-600', 'Checked In'],
+    checked_out: ['bg-indigo-50 text-indigo-800 border-indigo-200/80', 'bg-indigo-500', 'Checked Out'],
     published: ['bg-emerald-50 text-emerald-800 border-emerald-200/80', 'bg-emerald-500', 'Published'],
     pending: ['bg-amber-50 text-amber-800 border-amber-200/80', 'bg-amber-500', 'Pending'],
     reserved: ['bg-sky-50 text-sky-800 border-sky-200/80', 'bg-sky-500', 'Reserved'],
@@ -18,10 +19,14 @@ export default function StatusBadge({ status }) {
     maintenance: ['bg-orange-50 text-orange-800 border-orange-200', 'bg-orange-500', 'Maintenance'],
   };
 
+  const readableFallback = normalized
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+
   const [styles, dotColor, label] = statusStyles[normalized] || [
     'bg-gray-100 text-gray-700 border-gray-200',
     'bg-gray-400',
-    normalized.charAt(0).toUpperCase() + normalized.slice(1),
+    readableFallback,
   ];
 
   return (

@@ -1,28 +1,32 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Header from '../components/layout/Header';
 import Modal from '../components/common/Modal';
 import { useToast } from '../components/common/Toast';
 import userApi from '../api/userApi';
 import {
-  ChevronDown,
   Edit2,
   UserCheck,
   UserX,
   Download,
   AlertCircle,
   RefreshCw,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 
+const PAGE_LIMIT = 15;
+
 export default function CustomersPage() {
-  const toastContext = useToast();
-  const addToast = toastContext?.addToast || toastContext?.showToast || (() => {});
+  const { addToast } = useToast();
 
   const [customers, setCustomers] = useState([]);
+  const [pagination, setPagination] = useState({ page: 1, limit: PAGE_LIMIT, total: 0, totalPages: 1 });
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeTab, setActiveTab] = useState('All');
-  const [statusFilter, setStatusFilter] = useState('all');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [activeTab, setActiveTab] = useState('All'); // 'All' | 'Active' | 'Inactive'
+  const [page, setPage] = useState(1);
 
   const [selectedCustomer, setSelectedCustomer] = useState(null);
   const [isDetailsModalOpen, setIsDetailsModalOpen] = useState(false);
@@ -30,12 +34,37 @@ export default function CustomersPage() {
   const [editForm, setEditForm] = useState({ name: '', phone: '', country: '', address: '' });
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const loadCustomers = async () => {
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery.trim());
+      setPage(1);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  const loadCustomers = useCallback(async () => {
     setIsLoading(true);
     setError(null);
     try {
-      const data = await userApi.getAllUsers({ role: 'guest' });
-      setCustomers(Array.isArray(data) ? data : []);
+      const filters = {
+        role: 'guest',
+        page,
+        limit: PAGE_LIMIT,
+      };
+      if (activeTab === 'Active') filters.status = 'active';
+      if (activeTab === 'Inactive') filters.status = 'inactive';
+      if (debouncedSearch) filters.search = debouncedSearch;
+
+      const result = await userApi.getUsersPaginated(filters);
+      setCustomers(result.data);
+      setPagination(
+        result.pagination || {
+          page,
+          limit: PAGE_LIMIT,
+          total: result.data.length,
+          totalPages: 1,
+        }
+      );
     } catch (err) {
       const msg = err.message || 'Failed to load customer list.';
       setError(msg);
@@ -43,31 +72,11 @@ export default function CustomersPage() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [activeTab, debouncedSearch, page, addToast]);
 
   useEffect(() => {
     loadCustomers();
-  }, []);
-
-  const filteredCustomers = useMemo(() => {
-    return customers.filter((c) => {
-      if (activeTab === 'Active' && !c.is_active) return false;
-      if (activeTab === 'Draft' && c.is_active) return false;
-
-      if (statusFilter === 'active' && !c.is_active) return false;
-      if (statusFilter === 'inactive' && c.is_active) return false;
-
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        return (
-          c.name.toLowerCase().includes(q) ||
-          c.email.toLowerCase().includes(q) ||
-          (c.phone && c.phone.toLowerCase().includes(q))
-        );
-      }
-      return true;
-    });
-  }, [customers, activeTab, statusFilter, searchQuery]);
+  }, [loadCustomers]);
 
   const handleToggleStatus = async (customer) => {
     const newStatus = !customer.is_active;
@@ -90,13 +99,14 @@ export default function CustomersPage() {
   };
 
   const handleExport = () => {
-    const headerRow = ['Customer', 'Email', 'Phone', 'Country', 'Status', 'Registered']
+    const headerRow = ['Customer', 'Email', 'Email Verified', 'Phone', 'Country', 'Status', 'Registered']
       .map(escapeCsvCell)
       .join(',');
-    const dataRows = filteredCustomers.map((c) =>
+    const dataRows = customers.map((c) =>
       [
         c.name,
         c.email,
+        c.email_verified ? 'Verified' : 'Unverified',
         c.phone || '',
         c.country || '',
         c.is_active ? 'Active' : 'Inactive',
@@ -124,7 +134,7 @@ export default function CustomersPage() {
     setEditForm({
       name: c.name,
       phone: c.phone || '',
-      country: c.country || 'Sri Lanka',
+      country: c.country || '',
       address: c.address || '',
     });
     setIsEditModalOpen(true);
@@ -160,44 +170,42 @@ export default function CustomersPage() {
     <div>
       <Header
         title="Customers"
-        subtitle="View customer profiles and activity"
+        subtitle="View registered guest profiles, account status, and resort activity"
         searchPlaceholder="Search customers..."
         onSearchChange={setSearchQuery}
       />
 
-      {/* Action Bar (Filters + Export Button - Matches Video Frame 060s) */}
+      {/* Action Bar */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 mb-6">
-        {/* Left: Tab filters */}
         <div className="inline-flex p-1 bg-gray-100 rounded-2xl border border-gray-200/80">
-          {['All', 'Active', 'Draft'].map((tab) => (
+          {['All', 'Active', 'Inactive'].map((tab) => (
             <button
               key={tab}
-              onClick={() => setActiveTab(tab)}
+              type="button"
+              onClick={() => {
+                setActiveTab(tab);
+                setPage(1);
+              }}
               className={`px-4 py-1.5 text-xs font-semibold rounded-xl transition-all cursor-pointer ${
                 activeTab === tab
                   ? 'bg-[#275965] text-white shadow-xs'
                   : 'text-gray-600 hover:text-gray-900'
               }`}
             >
-              {tab === 'Draft' ? 'Draft' : tab}
+              {tab}
             </button>
           ))}
         </div>
 
-        {/* Right: Status Dropdown & Export Button */}
         <div className="flex items-center gap-3">
-          <div className="relative">
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="appearance-none pl-4 pr-9 py-2 bg-white text-xs font-medium text-gray-700 rounded-xl border border-gray-200 shadow-2xs focus:outline-hidden focus:ring-2 focus:ring-[#275965]/20 cursor-pointer"
-            >
-              <option value="all">All statuses</option>
-              <option value="active">Active</option>
-              <option value="inactive">Inactive / Draft</option>
-            </select>
-            <ChevronDown className="w-3.5 h-3.5 text-gray-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          </div>
+          <button
+            type="button"
+            onClick={loadCustomers}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-gray-200 text-xs font-semibold text-gray-700 rounded-xl hover:bg-gray-50 cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Refresh
+          </button>
 
           <button
             type="button"
@@ -243,7 +251,7 @@ export default function CustomersPage() {
             <div className="w-8 h-8 border-2 border-[#275965]/20 border-t-[#275965] rounded-full animate-spin mx-auto mb-3" />
             Loading resort guest profiles...
           </div>
-        ) : filteredCustomers.length === 0 ? (
+        ) : customers.length === 0 ? (
           <div className="p-12 text-center text-gray-400 text-sm">
             No guest customer records found.
           </div>
@@ -262,7 +270,7 @@ export default function CustomersPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {filteredCustomers.map((cust) => {
+                {customers.map((cust) => {
                   const bookings = cust.bookings_count ?? 0;
                   const orders = cust.orders_count ?? 0;
 
@@ -271,50 +279,43 @@ export default function CustomersPage() {
                       key={cust.id}
                       className="hover:bg-gray-50/60 transition-colors group text-gray-800"
                     >
-                      {/* Customer Name */}
                       <td className="py-4 px-6 font-semibold text-gray-900">
                         {cust.name}
                       </td>
 
-                      {/* Email */}
                       <td className="py-4 px-6 text-gray-600 font-mono text-[11px]">
                         {cust.email}
                       </td>
 
-                      {/* Account Status Badge */}
                       <td className="py-4 px-6">
                         {cust.is_active ? (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/70">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                             Active
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200/70">
-                            <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+                            <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
                             Inactive
                           </span>
                         )}
                       </td>
 
-                      {/* Registered Date */}
                       <td className="py-4 px-6 text-gray-600 font-medium">
                         {formatRegisteredDate(cust)}
                       </td>
 
-                      {/* Bookings */}
                       <td className="py-4 px-6 text-gray-700 font-medium">
                         {bookings}
                       </td>
 
-                      {/* Orders */}
                       <td className="py-4 px-6">
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-gray-100 text-gray-700 text-[11px] font-medium">
-                          <span className="w-1.5 h-1.5 rounded-full bg-gray-400"></span>
+                          <span className="w-1.5 h-1.5 rounded-full bg-gray-400" />
                           {orders}
                         </span>
                       </td>
 
-                      {/* Actions */}
                       <td className="py-4 px-6 text-right">
                         <div className="flex items-center justify-end gap-2">
                           <button
@@ -358,6 +359,35 @@ export default function CustomersPage() {
             </table>
           </div>
         )}
+
+        {!isLoading && pagination.total > 0 && (
+          <div className="px-6 py-4 border-t border-gray-100 flex flex-wrap items-center justify-between gap-3 text-xs text-gray-500">
+            <span>
+              Page <strong>{pagination.page}</strong> of <strong>{Math.max(1, pagination.totalPages || 1)}</strong> ·{' '}
+              <strong>{pagination.total}</strong> guest{pagination.total === 1 ? '' : 's'}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-gray-200 bg-white text-gray-700 font-semibold hover:bg-gray-50 disabled:opacity-40 cursor-pointer"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                Previous
+              </button>
+              <button
+                type="button"
+                disabled={page >= (pagination.totalPages || 1)}
+                onClick={() => setPage((p) => p + 1)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-gray-200 bg-white text-gray-700 font-semibold hover:bg-gray-50 disabled:opacity-40 cursor-pointer"
+              >
+                Next
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Customer Profile Details Modal */}
@@ -369,7 +399,7 @@ export default function CustomersPage() {
         {selectedCustomer && (
           <div className="space-y-5">
             <div className="flex items-center gap-4 p-4 bg-[#f8f8f6] rounded-2xl border border-gray-200/80">
-              <div className="w-12 h-12 rounded-full bg-[#d8b5a0] text-[#4a2e1d] font-bold text-sm flex items-center justify-center">
+              <div className="w-12 h-12 rounded-full bg-[#d8b5a0] text-[#4a2e1d] font-bold text-sm flex items-center justify-center shrink-0">
                 {selectedCustomer.name
                   .split(' ')
                   .map((n) => n[0])
@@ -377,12 +407,18 @@ export default function CustomersPage() {
                   .slice(0, 2)
                   .toUpperCase()}
               </div>
-              <div>
-                <h4 className="font-serif text-lg font-bold text-gray-900">{selectedCustomer.name}</h4>
-                <p className="text-xs text-gray-500">{selectedCustomer.email}</p>
-                <div className="mt-1 flex items-center gap-2">
-                  <span className="text-[10px] uppercase font-bold text-teal-800 bg-teal-100/70 px-2 py-0.5 rounded-md">
-                    Verified Guest
+              <div className="min-w-0">
+                <h4 className="font-serif text-lg font-bold text-gray-900 truncate">{selectedCustomer.name}</h4>
+                <p className="text-xs text-gray-500 truncate">{selectedCustomer.email}</p>
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  <span
+                    className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded-md ${
+                      selectedCustomer.email_verified
+                        ? 'text-teal-800 bg-teal-100/70'
+                        : 'text-amber-800 bg-amber-100/80'
+                    }`}
+                  >
+                    {selectedCustomer.email_verified ? 'Email Verified' : 'Email Unverified'}
                   </span>
                   <span className="text-[10px] text-gray-500">
                     Registered: {formatRegisteredDate(selectedCustomer)}
@@ -398,7 +434,7 @@ export default function CustomersPage() {
               </div>
               <div className="p-3 bg-white border border-gray-100 rounded-xl">
                 <span className="text-gray-400 block mb-0.5">Country</span>
-                <span className="font-semibold text-gray-800">{selectedCustomer.country || 'Sri Lanka'}</span>
+                <span className="font-semibold text-gray-800">{selectedCustomer.country || 'Not provided'}</span>
               </div>
               <div className="col-span-2 p-3 bg-white border border-gray-100 rounded-xl">
                 <span className="text-gray-400 block mb-0.5">Address</span>
@@ -416,8 +452,14 @@ export default function CustomersPage() {
                 <span className="font-serif text-lg font-bold text-[#1e4852]">{selectedCustomer.orders_count ?? 0}</span>
               </div>
               <div>
-                <span className="text-gray-500 block">VIP Status</span>
-                <span className="font-serif text-sm font-bold text-amber-700">Preferred Guest</span>
+                <span className="text-gray-500 block">Account Status</span>
+                <span
+                  className={`font-serif text-sm font-bold ${
+                    selectedCustomer.is_active ? 'text-emerald-700' : 'text-rose-700'
+                  }`}
+                >
+                  {selectedCustomer.is_active ? 'Active' : 'Inactive'}
+                </span>
               </div>
             </div>
 
@@ -454,7 +496,7 @@ export default function CustomersPage() {
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-gray-700 mb-1">
                 Phone Number
@@ -502,7 +544,7 @@ export default function CustomersPage() {
             <button
               type="submit"
               disabled={isSubmitting}
-              className="px-5 py-2 bg-[#275965] hover:bg-[#1e4852] text-white text-xs font-medium rounded-xl shadow-xs cursor-pointer"
+              className="px-5 py-2 bg-[#275965] hover:bg-[#1e4852] text-white text-xs font-medium rounded-xl shadow-xs cursor-pointer disabled:opacity-60"
             >
               {isSubmitting ? 'Saving...' : 'Save Changes'}
             </button>

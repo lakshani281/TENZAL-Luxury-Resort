@@ -16,15 +16,17 @@ import {
   ShieldCheck,
   Sun,
   LogOut,
+  X,
 } from 'lucide-react';
 
-export default function Sidebar() {
+export default function Sidebar({ mobileOpen = false, onCloseMobile = () => {} }) {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, logout } = useAuth();
 
   const handleLogout = async () => {
     await logout();
+    onCloseMobile();
     navigate('/login', { replace: true });
   };
 
@@ -36,8 +38,7 @@ export default function Sidebar() {
     .toUpperCase();
 
   const userRole = (user?.role || '').toLowerCase();
-  const canAccess = (item) =>
-    !item.allowedRoles || item.allowedRoles.includes(userRole);
+  const canAccess = (item) => !item.allowedRoles || item.allowedRoles.includes(userRole);
 
   const mainNav = [
     { name: 'Overview', path: '/', icon: LayoutGrid, activeMatch: (p) => p === '/' || p === '/overview' },
@@ -48,11 +49,11 @@ export default function Sidebar() {
   ].filter(canAccess);
 
   const contentNav = [
-    { name: 'Gallery', path: '/gallery', icon: Image },
-    { name: 'Destinations', path: '/destinations', icon: MapPin },
-    { name: 'Plan My Day Data', path: '/plan-my-day', icon: Compass },
+    { name: 'Destinations', path: '/destinations', icon: MapPin, activeMatch: (p) => p.startsWith('/destinations') },
     { name: 'Resort Content', path: '/resort-content', icon: FileText, allowedRoles: ['admin'] },
-    { name: 'Customer Inquiries', path: '/inquiries', icon: Mail, badge: '5' },
+    { name: 'Gallery', path: '/gallery', icon: Image },
+    { name: 'Plan My Day Data', path: '/plan-my-day', icon: Compass },
+    { name: 'Customer Inquiries', path: '/inquiries', icon: Mail },
   ].filter(canAccess);
 
   const managementNav = [
@@ -61,26 +62,45 @@ export default function Sidebar() {
     { name: 'Settings', path: '/settings', icon: Sun, allowedRoles: ['admin', 'staff'] },
   ].filter(canAccess);
 
-  return (
+  const sidebarContent = (
     <aside className="w-64 min-w-[16rem] bg-[#14333b] text-gray-300 flex flex-col justify-between border-r border-[#1e444e] shrink-0 h-screen sticky top-0">
       <div className="overflow-y-auto overflow-x-hidden flex-1 px-4 py-5 space-y-6">
         {/* Brand Logo */}
-        <div className="flex items-center gap-3 px-2 py-1">
-          <div className="w-9 h-9 rounded-xl border border-teal-500/30 flex items-center justify-center bg-teal-900/30 text-teal-300 shadow-inner">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5">
-              <polygon points="12 2 2 12 12 22 22 12" />
-              <line x1="8" y1="9" x2="16" y2="9" />
-              <line x1="12" y1="9" x2="12" y2="15" />
-            </svg>
+        <div className="flex items-center justify-between px-2 py-1">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl border border-teal-500/30 flex items-center justify-center bg-teal-900/30 text-teal-300 shadow-inner">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="w-5 h-5"
+              >
+                <polygon points="12 2 2 12 12 22 22 12" />
+                <line x1="8" y1="9" x2="16" y2="9" />
+                <line x1="12" y1="9" x2="12" y2="15" />
+              </svg>
+            </div>
+            <div>
+              <h1 className="font-serif tracking-widest text-white text-base font-bold uppercase leading-none">
+                TENZAL
+              </h1>
+              <p className="text-[9px] tracking-wider text-teal-200/70 uppercase mt-0.5">
+                LUXURY BOUTIQUE RESORT
+              </p>
+            </div>
           </div>
-          <div>
-            <h1 className="font-serif tracking-widest text-white text-base font-bold uppercase leading-none">
-              TENZAL
-            </h1>
-            <p className="text-[9px] tracking-wider text-teal-200/60 uppercase mt-0.5">
-              LUXURY BOUTIQUE RESORT
-            </p>
-          </div>
+
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            aria-label="Close navigation menu"
+            className="lg:hidden text-gray-300 hover:text-white p-1.5 rounded-lg hover:bg-white/10 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
 
         {/* MAIN GROUP */}
@@ -88,7 +108,7 @@ export default function Sidebar() {
           <span className="text-[10px] tracking-widest uppercase text-gray-400 font-semibold px-2 mb-2 block">
             MAIN
           </span>
-          <nav className="space-y-1">
+          <nav aria-label="Main navigation" className="space-y-1">
             {mainNav.map((item) => {
               const isActive = item.activeMatch
                 ? item.activeMatch(location.pathname)
@@ -99,6 +119,7 @@ export default function Sidebar() {
                 <NavLink
                   key={item.name}
                   to={item.path}
+                  onClick={onCloseMobile}
                   className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all ${
                     isActive
                       ? 'bg-[#275965] text-white shadow-xs'
@@ -118,15 +139,18 @@ export default function Sidebar() {
           <span className="text-[10px] tracking-widest uppercase text-gray-400 font-semibold px-2 mb-2 block">
             CONTENT
           </span>
-          <nav className="space-y-1">
+          <nav aria-label="Content navigation" className="space-y-1">
             {contentNav.map((item) => {
-              const isActive = location.pathname === item.path;
+              const isActive = item.activeMatch
+                ? item.activeMatch(location.pathname)
+                : location.pathname === item.path;
               const Icon = item.icon;
 
               return (
                 <NavLink
                   key={item.name}
                   to={item.path}
+                  onClick={onCloseMobile}
                   className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all ${
                     isActive
                       ? 'bg-[#275965] text-white shadow-xs'
@@ -137,11 +161,6 @@ export default function Sidebar() {
                     <Icon className={`w-4 h-4 ${isActive ? 'text-teal-200' : 'text-gray-400'}`} />
                     <span>{item.name}</span>
                   </div>
-                  {item.badge && (
-                    <span className="w-5 h-5 flex items-center justify-center rounded-full text-xs font-semibold bg-rose-500/90 text-white">
-                      {item.badge}
-                    </span>
-                  )}
                 </NavLink>
               );
             })}
@@ -153,7 +172,7 @@ export default function Sidebar() {
           <span className="text-[10px] tracking-widest uppercase text-gray-400 font-semibold px-2 mb-2 block">
             MANAGEMENT
           </span>
-          <nav className="space-y-1">
+          <nav aria-label="Management navigation" className="space-y-1">
             {managementNav.map((item) => {
               const isActive = location.pathname === item.path;
               const Icon = item.icon;
@@ -162,6 +181,7 @@ export default function Sidebar() {
                 <NavLink
                   key={item.name}
                   to={item.path}
+                  onClick={onCloseMobile}
                   className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all ${
                     isActive
                       ? 'bg-[#275965] text-white shadow-xs'
@@ -185,13 +205,13 @@ export default function Sidebar() {
           </div>
           <div className="truncate">
             <p className="text-xs font-semibold text-white truncate">{user?.name || 'Staff User'}</p>
-            <p className="text-[10px] text-teal-200/70 truncate capitalize">{user?.role || 'Administrator'}</p>
+            <p className="text-[10px] text-teal-200/80 truncate capitalize">{user?.role || 'Administrator'}</p>
           </div>
         </div>
         <button
           type="button"
           onClick={handleLogout}
-          className="text-gray-400 hover:text-white p-1.5 rounded-lg hover:bg-white/5 transition-colors cursor-pointer"
+          className="text-gray-300 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition-colors cursor-pointer"
           title="Sign out"
           aria-label="Sign out"
         >
@@ -199,5 +219,24 @@ export default function Sidebar() {
         </button>
       </div>
     </aside>
+  );
+
+  return (
+    <>
+      {/* Desktop Sticky Sidebar */}
+      <div className="hidden lg:block shrink-0">{sidebarContent}</div>
+
+      {/* Mobile / Tablet Slide-Over Drawer */}
+      {mobileOpen && (
+        <div className="lg:hidden fixed inset-0 z-50 flex">
+          <div
+            className="fixed inset-0 bg-black/50 backdrop-blur-xs"
+            onClick={onCloseMobile}
+            aria-hidden="true"
+          />
+          <div className="relative z-10 flex h-full">{sidebarContent}</div>
+        </div>
+      )}
+    </>
   );
 }

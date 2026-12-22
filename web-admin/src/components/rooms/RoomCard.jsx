@@ -1,35 +1,26 @@
-
 import React, { useState } from 'react';
 import {
   Pencil,
   CalendarDays,
   Users,
   Maximize2,
-  BedDouble,
   ArrowUpRight,
   ImageOff,
+  Power,
 } from 'lucide-react';
 import StatusBadge from '../common/StatusBadge';
+import { formatLkr } from '../../utils/currency';
 
 const FALLBACK_IMAGE =
   'https://images.unsplash.com/photo-1590490360182-c33d57733427?auto=format&fit=crop&w=800&q=80';
-
-const formatPrice = (value) => {
-  const price = Number(value);
-
-  if (!Number.isFinite(price) || price < 0) return 'N/A';
-
-  return new Intl.NumberFormat('en-US', {
-    maximumFractionDigits: 0,
-  }).format(price);
-};
 
 export default function RoomCard({
   room,
   onEdit,
   onCheckAvailability,
+  onToggleStatus,
 }) {
-  const [imageError, setImageError] = useState(false);
+  const [failedSrc, setFailedSrc] = useState(null);
 
   const amenitiesList = Array.isArray(room.amenities)
     ? room.amenities
@@ -37,13 +28,14 @@ export default function RoomCard({
       ? String(room.amenities).split(',').map((item) => item.trim()).filter(Boolean)
       : [];
 
-  const imageSrc = imageError
-    ? FALLBACK_IMAGE
-    : room.image_url || FALLBACK_IMAGE;
+  const targetSrc = room.image_url || FALLBACK_IMAGE;
+  const imageError = failedSrc === targetSrc;
+  const imageSrc = imageError ? FALLBACK_IMAGE : targetSrc;
+
+  const isInactive = room.status === 'inactive';
 
   return (
     <article className="group bg-white rounded-3xl overflow-hidden border border-gray-200/80 shadow-sm hover:shadow-xl hover:-translate-y-1 transition-all duration-300 flex flex-col">
-
       {/* Room Image */}
       <div className="relative h-56 w-full overflow-hidden bg-gray-100">
         {!imageError ? (
@@ -52,7 +44,7 @@ export default function RoomCard({
             alt={room.name || 'Resort room'}
             loading="lazy"
             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
-            onError={() => setImageError(true)}
+            onError={() => setFailedSrc(targetSrc)}
           />
         ) : (
           <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-gray-400">
@@ -79,7 +71,6 @@ export default function RoomCard({
 
       {/* Room Information */}
       <div className="p-5 flex-1 flex flex-col">
-
         {/* Name and Price */}
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
@@ -93,12 +84,18 @@ export default function RoomCard({
           </div>
 
           <div className="text-right shrink-0">
-            <p className="text-xl font-bold text-[#245d6a]">
-              ${formatPrice(room.price_per_night)}
+            <p className="text-base font-bold text-[#245d6a]">
+              {formatLkr(room.price_per_night)}
             </p>
             <p className="text-[11px] text-gray-400">Per night</p>
           </div>
         </div>
+
+        {room.description && (
+          <p className="text-xs text-gray-500 mt-2.5 line-clamp-2 leading-relaxed">
+            {room.description}
+          </p>
+        )}
 
         {/* Amenities */}
         <div className="mt-4 min-h-10">
@@ -158,27 +155,43 @@ export default function RoomCard({
         </div>
 
         {/* Action Buttons */}
-        <div className="grid grid-cols-2 gap-2.5 mt-auto pt-4">
+        <div className="flex items-center gap-2 mt-auto pt-4">
           <button
             type="button"
             onClick={() => onEdit?.(room)}
-            className="flex items-center justify-center gap-2 py-2.5 px-3 bg-white border border-gray-200 hover:border-[#245d6a] hover:bg-[#245d6a]/5 text-gray-700 hover:text-[#245d6a] text-xs font-semibold rounded-xl transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#245d6a]"
+            className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 bg-white border border-gray-200 hover:border-[#245d6a] hover:bg-[#245d6a]/5 text-gray-700 hover:text-[#245d6a] text-xs font-semibold rounded-xl transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#245d6a]"
             aria-label={`Edit ${room.name || 'room'}`}
           >
             <Pencil className="w-3.5 h-3.5" />
-            Edit Room
+            Edit
           </button>
 
           <button
             type="button"
             onClick={() => onCheckAvailability?.(room)}
-            className="flex items-center justify-center gap-2 py-2.5 px-3 bg-[#245d6a] hover:bg-[#18424b] text-white text-xs font-semibold rounded-xl transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#245d6a] focus-visible:ring-offset-2"
+            className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 bg-[#245d6a] hover:bg-[#18424b] text-white text-xs font-semibold rounded-xl transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#245d6a] focus-visible:ring-offset-2"
             aria-label={`Check availability for ${room.name || 'room'}`}
           >
             <CalendarDays className="w-3.5 h-3.5" />
             Availability
             <ArrowUpRight className="w-3 h-3 opacity-70" />
           </button>
+
+          {onToggleStatus && (
+            <button
+              type="button"
+              onClick={() => onToggleStatus(room)}
+              title={isInactive ? 'Activate room' : 'Deactivate room'}
+              aria-label={isInactive ? `Activate ${room.name || 'room'}` : `Deactivate ${room.name || 'room'}`}
+              className={`p-2.5 rounded-xl border transition-colors cursor-pointer ${
+                isInactive
+                  ? 'border-emerald-200 text-emerald-700 hover:bg-emerald-50'
+                  : 'border-rose-200 text-rose-600 hover:bg-rose-50'
+              }`}
+            >
+              <Power className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </div>
     </article>
