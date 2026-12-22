@@ -5,19 +5,14 @@
 -- WARNING:
 --   DO NOT EXECUTE THIS FILE AGAINST A PRODUCTION DATABASE.
 --   This script creates sample development accounts with known test hashes,
---   sample rooms, reconciled sample bookings, and draft editorial content.
---   Use backend/database/initDb.js --seed-dev in non-production environments.
---
--- Password Hash Verification:
---   All password hashes below were generated with bcryptjs (10 salt rounds,
---   unique salt per user) and verified against the application's bcrypt.compare
---   implementation. See backend/database/README.md for development usage.
+--   sample rooms (LKR pricing), reconciled sample bookings, and draft content.
+--   Use backend/database/initDb.js --seed-dev in development/test ONLY.
 -- =============================================================================
 
 BEGIN;
 
 -- -----------------------------------------------------------------------------
--- 1. Sample Resort Rooms (3 boutique rooms)
+-- 1. Sample Resort Rooms (3 boutique rooms, LKR per night)
 -- -----------------------------------------------------------------------------
 INSERT INTO rooms (
     id, room_number, name, description, type, price_per_night,
@@ -27,7 +22,7 @@ VALUES
     (
         1, '3', 'Uva Valley View Room',
         'Panoramic views overlooking the misty valley with traditional hand-crafted furniture.',
-        'Deluxe', 120.00, 2, 22.0,
+        'Deluxe', 38000.00, 2, 22.0,
         ARRAY['Four-poster bed', 'Balcony', 'Valley view'],
         'https://images.unsplash.com/photo-1590490360182-c33d57733427?auto=format&fit=crop&w=800&q=80',
         'active', 'Valley facing, morning sunlight'
@@ -35,7 +30,7 @@ VALUES
     (
         2, '4', 'Bridal Suite, Uva Valley',
         'Luxury suite featuring an artisan canopy bed, freestanding deep-soaking bathtub, and kitchenette.',
-        'Suite', 125.00, 2, 35.0,
+        'Suite', 45000.00, 2, 35.0,
         ARRAY['Canopy bed', 'Kitchen', 'Bathtub', 'Balcony'],
         'https://images.unsplash.com/photo-1582719478250-c89cae4dc85b?auto=format&fit=crop&w=800&q=80',
         'active', 'Special honeymoon setup available'
@@ -43,7 +38,7 @@ VALUES
     (
         3, '5', 'Indian Ocean View Room',
         'Elevated vantage point offering endless horizon vistas, rainfall shower, and teak private terrace.',
-        'Ocean View', 125.00, 2, 35.0,
+        'Ocean View', 42000.00, 2, 35.0,
         ARRAY['Four-poster bed', 'Shower', 'Balcony'],
         'https://images.unsplash.com/photo-1566665797739-1674de7a421a?auto=format&fit=crop&w=800&q=80',
         'active', 'High demand room'
@@ -57,7 +52,6 @@ SELECT setval(
 
 -- -----------------------------------------------------------------------------
 -- 2. Reconciled Development Users (7 users: 1 admin, 2 staff, 4 guests)
---    Includes Oliver James (id=7) so all seeded bookings link to valid users.
 -- -----------------------------------------------------------------------------
 INSERT INTO users (id, name, email, password_hash, role_id, is_active, last_login_at, created_at, updated_at)
 VALUES
@@ -69,6 +63,20 @@ VALUES
     (6, 'Sofia Chen', 'sofia@email.com', '$2b$10$86GXf7PaMJHjejLcZy8fv./9pGHvYh1XB0WrWGyJ8PGK312vqJ/A2', 3, TRUE, '2026-06-24 09:10:00+00', '2024-06-18 12:45:00+00', CURRENT_TIMESTAMP),
     (7, 'Oliver James', 'oliver@example.com', '$2b$10$l0bUvttFUAtqphr3ykHzCOMg.NPqv98I3UnpGyLCGyqbz1tqru6Ae', 3, TRUE, '2026-06-21 11:00:00+00', '2024-06-20 10:00:00+00', CURRENT_TIMESTAMP)
 ON CONFLICT DO NOTHING;
+
+-- Mark seeded development accounts as email-verified when Migration 005 is present
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'email_verified'
+    ) THEN
+        UPDATE users
+        SET email_verified = TRUE,
+            email_verified_at = COALESCE(email_verified_at, CURRENT_TIMESTAMP)
+        WHERE id BETWEEN 1 AND 7;
+    END IF;
+END $$;
 
 SELECT setval(
     pg_get_serial_sequence('users', 'id'),
@@ -95,12 +103,29 @@ SELECT setval(
 );
 
 -- -----------------------------------------------------------------------------
--- 4. Reconciled Sample Bookings (emails match users table; user_id populated
---    automatically when migration 003_relational_integrity.sql has been applied)
+-- 4. Reconciled Sample Bookings (historical + active current stay for dev testing)
 -- -----------------------------------------------------------------------------
 DO $$
 BEGIN
     IF EXISTS (
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'bookings'
+          AND column_name = 'booked_price_per_night'
+    ) THEN
+        INSERT INTO bookings (
+            id, reference, room_id, user_id, guest_name, guest_email, guest_phone,
+            guest_count, check_in, check_out, booked_price_per_night, total_amount, status, notes
+        )
+        VALUES
+            (1, 'TZ-1045', 1, 7, 'Oliver James', 'oliver@example.com', '+44 7700 900123', 1, '2026-06-21', '2026-06-23', 38000.00, 76000.00, 'completed', 'Standard booking'),
+            (2, 'TZ-1046', 3, 6, 'Sofia Chen', 'sofia@email.com', '+82 10 2456 7890', 1, '2026-06-23', '2026-06-26', 42000.00, 126000.00, 'confirmed', 'Airport pickup scheduled'),
+            (3, 'TZ-1047', 1, 5, 'Nimal Perera', 'nimal@email.com', '+94 77 555 9812', 1, '2026-06-24', '2026-06-25', 38000.00, 38000.00, 'confirmed', 'Early breakfast request'),
+            (4, 'TZ-1048', 2, 4, 'Amelia Hart', 'amelia@example.com', '+44 7911 123456', 2, '2026-06-24', '2026-06-27', 45000.00, 135000.00, 'pending', 'Late check-in requested'),
+            (5, 'TZ-1049', 1, 4, 'Amelia Hart', 'amelia@example.com', '+44 7911 123456', 2, CURRENT_DATE, CURRENT_DATE + 3, 38000.00, 114000.00, 'checked_in', 'Active stay for in-room dining verification')
+        ON CONFLICT DO NOTHING;
+    ELSIF EXISTS (
         SELECT 1
         FROM information_schema.columns
         WHERE table_schema = 'public'
@@ -112,10 +137,10 @@ BEGIN
             guest_count, check_in, check_out, total_amount, status, notes
         )
         VALUES
-            (1, 'TZ-1045', 1, 7, 'Oliver James', 'oliver@example.com', '+44 7700 900123', 1, '2026-06-21', '2026-06-23', 240.00, 'completed', 'Standard booking'),
-            (2, 'TZ-1046', 3, 6, 'Sofia Chen', 'sofia@email.com', '+82 10 2456 7890', 1, '2026-06-23', '2026-06-26', 375.00, 'confirmed', 'Airport pickup scheduled'),
-            (3, 'TZ-1047', 1, 5, 'Nimal Perera', 'nimal@email.com', '+94 77 555 9812', 1, '2026-06-24', '2026-06-25', 120.00, 'confirmed', 'VIP guest'),
-            (4, 'TZ-1048', 2, 4, 'Amelia Hart', 'amelia@example.com', '+44 7911 123456', 2, '2026-06-24', '2026-06-27', 375.00, 'pending', 'Late check-in requested')
+            (1, 'TZ-1045', 1, 7, 'Oliver James', 'oliver@example.com', '+44 7700 900123', 1, '2026-06-21', '2026-06-23', 76000.00, 'completed', 'Standard booking'),
+            (2, 'TZ-1046', 3, 6, 'Sofia Chen', 'sofia@email.com', '+82 10 2456 7890', 1, '2026-06-23', '2026-06-26', 126000.00, 'confirmed', 'Airport pickup scheduled'),
+            (3, 'TZ-1047', 1, 5, 'Nimal Perera', 'nimal@email.com', '+94 77 555 9812', 1, '2026-06-24', '2026-06-25', 38000.00, 'confirmed', 'Early breakfast request'),
+            (4, 'TZ-1048', 2, 4, 'Amelia Hart', 'amelia@example.com', '+44 7911 123456', 2, '2026-06-24', '2026-06-27', 135000.00, 'pending', 'Late check-in requested')
         ON CONFLICT DO NOTHING;
     ELSE
         INSERT INTO bookings (
@@ -123,10 +148,10 @@ BEGIN
             guest_count, check_in, check_out, total_amount, status, notes
         )
         VALUES
-            (1, 'TZ-1045', 1, 'Oliver James', 'oliver@example.com', '+44 7700 900123', 1, '2026-06-21', '2026-06-23', 240.00, 'completed', 'Standard booking'),
-            (2, 'TZ-1046', 3, 'Sofia Chen', 'sofia@email.com', '+82 10 2456 7890', 1, '2026-06-23', '2026-06-26', 375.00, 'confirmed', 'Airport pickup scheduled'),
-            (3, 'TZ-1047', 1, 'Nimal Perera', 'nimal@email.com', '+94 77 555 9812', 1, '2026-06-24', '2026-06-25', 120.00, 'confirmed', 'VIP guest'),
-            (4, 'TZ-1048', 2, 'Amelia Hart', 'amelia@example.com', '+44 7911 123456', 2, '2026-06-24', '2026-06-27', 375.00, 'pending', 'Late check-in requested')
+            (1, 'TZ-1045', 1, 'Oliver James', 'oliver@example.com', '+44 7700 900123', 1, '2026-06-21', '2026-06-23', 76000.00, 'completed', 'Standard booking'),
+            (2, 'TZ-1046', 3, 'Sofia Chen', 'sofia@email.com', '+82 10 2456 7890', 1, '2026-06-23', '2026-06-26', 126000.00, 'confirmed', 'Airport pickup scheduled'),
+            (3, 'TZ-1047', 1, 'Nimal Perera', 'nimal@email.com', '+94 77 555 9812', 1, '2026-06-24', '2026-06-25', 38000.00, 'confirmed', 'Early breakfast request'),
+            (4, 'TZ-1048', 2, 'Amelia Hart', 'amelia@example.com', '+44 7911 123456', 2, '2026-06-24', '2026-06-27', 135000.00, 'pending', 'Late check-in requested')
         ON CONFLICT DO NOTHING;
     END IF;
 END $$;
@@ -136,8 +161,7 @@ SELECT setval(
     GREATEST(COALESCE((SELECT MAX(id) FROM bookings), 1), 1)
 );
 
--- Advance booking_reference_seq past seeded TZ-NNNN references if it exists
--- without ever lowering an already-advanced sequence value.
+-- Advance booking_reference_seq past seeded TZ-NNNN references without lowering it
 DO $$
 DECLARE
     max_ref_num BIGINT;
