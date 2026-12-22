@@ -1,70 +1,49 @@
 const express = require('express');
 const router = express.Router();
 const foodController = require('../controllers/food.controller');
-const { orderTrackingRateLimiter, orderCreationRateLimiter } = require('../middleware/rateLimiter');
-const { authenticate, authorize } = require('../../middleware/auth');
+const { orderTrackingRateLimiter, orderCreationRateLimiter } = require('../../middleware/rateLimiter');
+const { authenticate, optionalAuthenticate, authorize } = require('../../middleware/auth');
 
 /**
- * Optional Authentication Middleware for Order Creation
- * - If no Authorization header is supplied: allows anonymous in-room guest checkout (req.user = null).
- * - If an Authorization header is supplied: strictly validates the JWT via User Management authenticate().
- * - Rejects invalid, expired, malformed, or deactivated tokens with HTTP 401/403.
- * - Never silently downgrades an invalid supplied token to anonymous access.
- */
-function optionalAuthenticate(req, res, next) {
-  const authHeader = req.headers.authorization;
-  if (!authHeader) {
-    req.user = null;
-    return next();
-  }
-  return authenticate(req, res, next);
-}
-
-/**
- * Food Ordering Module Routes
+ * Food Ordering & Menu Administration Module Routes
  * Base mount point: /api/food
  */
 
-// 1. GET /api/food/categories - List categories (active by default, all=true supported)
-router.get('/categories', foodController.getCategories);
+// --- Categories (Public Read + Admin CRUD) ---
+router.get('/categories', optionalAuthenticate, foodController.getCategories);
+router.post('/categories', authenticate, authorize('admin'), foodController.createCategory);
+router.put('/categories/:id', authenticate, authorize('admin'), foodController.updateCategory);
+router.patch('/categories/:id/status', authenticate, authorize('admin'), foodController.updateCategoryStatus);
 
-// 4. GET /api/food/specials - List active daily specials
+// --- Daily Specials ---
 router.get('/specials', foodController.getDailySpecials);
 
-// 2. GET /api/food/items - List food items with filters and search
-router.get('/items', foodController.getFoodItems);
+// --- Food Items (Public Read + Admin CRUD + Staff Availability Toggle) ---
+router.get('/items', optionalAuthenticate, foodController.getFoodItems);
+router.post('/items', authenticate, authorize('admin'), foodController.createFoodItem);
+router.get('/items/:id', optionalAuthenticate, foodController.getFoodItemById);
+router.put('/items/:id', authenticate, authorize('admin'), foodController.updateFoodItem);
+router.patch('/items/:id/availability', authenticate, authorize('admin', 'staff'), foodController.updateFoodItemAvailability);
+router.patch('/items/:id/special', authenticate, authorize('admin'), foodController.updateFoodItemSpecial);
 
-// 3. GET /api/food/items/:id - Get single food item by ID with category info
-router.get('/items/:id', foodController.getFoodItemById);
+// --- Authorized Delivery Rooms Lookup ---
+router.get('/my-delivery-rooms', authenticate, foodController.getMyDeliveryRooms);
 
-// 5. POST /api/food/orders - Create in-room dining order (rate limited + optional JWT authentication)
-router.post('/orders', orderCreationRateLimiter, optionalAuthenticate, foodController.createOrder);
+// --- In-Room Dining Orders (Strictly Authenticated & Stay-Authorized) ---
+router.post('/orders', orderCreationRateLimiter, authenticate, foodController.createOrder);
 
-// 5.0 GET /api/food/orders - List all resort orders with filters & pagination (Staff & Admin only)
-router.get(
-  '/orders',
-  authenticate,
-  authorize('staff', 'admin'),
-  foodController.getAllOrders
-);
+// Staff & Admin KPI overview and order listing (MUST precede /orders/:id)
+router.get('/orders/stats/overview', authenticate, authorize('staff', 'admin'), foodController.getOrderStats);
+router.get('/orders', authenticate, authorize('staff', 'admin'), foodController.getAllOrders);
 
-// 5.01 GET /api/food/orders/my-orders - Guest order history (Authenticated guest)
-// Registered BEFORE /orders/:id to prevent route shadowing
-router.get(
-  '/orders/my-orders',
-  authenticate,
-  foodController.getMyOrders
-);
+// Guest order history (MUST precede /orders/:id)
+router.get('/orders/my-orders', authenticate, foodController.getMyOrders);
 
-// 5.1 POST /api/food/orders/tracking/batch - Batch public order progress tracking (rate limited: 30 req/min per IP)
+// Public privacy-safe progress tracking (5 non-PII fields only, rate limited)
 router.post('/orders/tracking/batch', orderTrackingRateLimiter, foodController.getBatchOrderTracking);
-
-// 5.2 GET /api/food/orders/code/:order_code - Safe public order progress tracking (rate limited: 30 req/min per IP)
-// Registered BEFORE /orders/:id to prevent route shadowing/collision
 router.get('/orders/code/:order_code', orderTrackingRateLimiter, foodController.getOrderTrackingByCode);
 
-// 5.3 PATCH /api/food/orders/code/:order_code/status - Update order status (Staff & Admin only)
-// Registered BEFORE /orders/:id to prevent route collision
+// Staff & Admin status progression
 router.patch(
   '/orders/code/:order_code/status',
   authenticate,
@@ -72,7 +51,7 @@ router.patch(
   foodController.updateOrderStatus
 );
 
-// 6. GET /api/food/orders/:id - Get single order by internal database ID (Authentication & Ownership verification required)
+// Single order lookup (Authentication + Ownership/RBAC verified)
 router.get('/orders/:id', authenticate, foodController.getOrderById);
 
 module.exports = router;

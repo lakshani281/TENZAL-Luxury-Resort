@@ -1,12 +1,18 @@
 /**
- * Authentication Controller
- * TENZAL Luxury Resort - User Management Module | Student ID: 22CIS0274
+ * Authentication & Account Recovery Controller
+ * TENZAL Luxury Resort
  */
 
-const jwt = require('jsonwebtoken');
 const authService = require('../services/authService');
-const { JWT_SECRET } = require('../middleware/auth');
-const { validateRegister, validateLogin, validateChangePassword } = require('../validators/authValidator');
+const { verifyAccessToken } = require('../middleware/auth');
+const {
+  validateRegister,
+  validateLogin,
+  validateChangePassword,
+  validateForgotPassword,
+  validateResetPassword,
+  validateVerifyEmail,
+} = require('../validators/authValidator');
 
 /**
  * POST /api/auth/register
@@ -62,8 +68,7 @@ async function login(req, res, next) {
 
 /**
  * POST /api/auth/logout
- * Atomically revokes the active session when a valid, non-revoked Bearer token is provided.
- * An already-revoked token cannot bump token_version or terminate newer active sessions.
+ * Atomically revokes the active session and refresh tokens when a valid Bearer token is provided.
  */
 async function logout(req, res) {
   try {
@@ -71,7 +76,7 @@ async function logout(req, res) {
     if (authHeader && authHeader.startsWith('Bearer ')) {
       const token = authHeader.split(' ')[1];
       if (token) {
-        const decoded = jwt.verify(token, JWT_SECRET);
+        const decoded = verifyAccessToken(token);
         if (decoded && decoded.id) {
           const expectedVersion =
             decoded.token_version !== undefined && decoded.token_version !== null
@@ -93,14 +98,24 @@ async function logout(req, res) {
 
 /**
  * POST /api/auth/refresh
+ * Supports rotating DB-backed refresh_token (preferred) as well as authenticated Bearer refresh.
  */
 async function refresh(req, res, next) {
   try {
-    // Current valid token refresh
+    const bodyRefreshToken = req.body?.refresh_token;
+    if (bodyRefreshToken) {
+      const rotated = await authService.rotateRefreshToken(bodyRefreshToken);
+      return res.json({
+        success: true,
+        message: 'Session token refreshed.',
+        data: rotated,
+      });
+    }
+
     if (!req.user) {
       return res.status(401).json({
         success: false,
-        message: 'Authentication required to refresh session.',
+        message: 'Authentication or refresh_token required to refresh session.',
       });
     }
 
@@ -161,6 +176,98 @@ async function changePassword(req, res, next) {
   }
 }
 
+/**
+ * POST /api/auth/forgot-password
+ */
+async function forgotPassword(req, res, next) {
+  try {
+    const validation = validateForgotPassword(req.body);
+    if (!validation.isValid) {
+      return res.status(400).json({
+        success: false,
+        message: 'Validation failed.',
+        errors: validation.errors,
+      });
+    }
+
+    const result = await authService.requestPasswordReset({
+      email: req.body.email,
+      ip: req.ip || req.socket?.remoteAddress || null,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: result.message,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * POST /api/auth/reset-password
+ */
+async function resetPassword(req, res, next) {
+  try {
+    const validation = validateResetPassword(req.body);
+    if (!validation.isValid) {
+      return res.status(400).json({
+        success: false,
+        message: 'Validation failed.',
+        errors: validation.errors,
+      });
+    }
+
+    const result = await authService.resetPassword(req.body);
+
+    res.status(200).json({
+      success: true,
+      message: result.message,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * POST /api/auth/verify-email
+ */
+async function verifyEmail(req, res, next) {
+  try {
+    const validation = validateVerifyEmail(req.body);
+    if (!validation.isValid) {
+      return res.status(400).json({
+        success: false,
+        message: 'Validation failed.',
+        errors: validation.errors,
+      });
+    }
+
+    const result = await authService.verifyEmail(req.body.token);
+    res.status(200).json({
+      success: true,
+      message: result.message,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * POST /api/auth/resend-verification
+ */
+async function resendVerification(req, res, next) {
+  try {
+    const result = await authService.resendVerificationEmail(req.user.id);
+    res.status(200).json({
+      success: true,
+      message: result.message,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
 module.exports = {
   register,
   login,
@@ -168,4 +275,8 @@ module.exports = {
   refresh,
   getMe,
   changePassword,
+  forgotPassword,
+  resetPassword,
+  verifyEmail,
+  resendVerification,
 };

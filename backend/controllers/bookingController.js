@@ -1,14 +1,20 @@
 const bookingService = require('../services/bookingService');
-const { parsePositiveIntId, parsePagination } = require('../validators/commonValidator');
+const {
+  parsePositiveIntId,
+  parsePagination,
+  extractQueryString,
+} = require('../validators/commonValidator');
+const { VALID_STATUSES } = require('../validators/bookingValidator');
 
 /**
  * GET /api/bookings
- * List all bookings with optional filtering and pagination.
+ * List all bookings with optional filtering and pagination (Admin/Staff).
  */
 const getAllBookings = async (req, res, next) => {
   try {
-    const { search, status, page = 1, limit = 20 } = req.query;
-    const pagination = parsePagination(page, limit);
+    const search = extractQueryString(req.query.search, 'search');
+    const status = extractQueryString(req.query.status, 'status', { maxLength: 30 });
+    const pagination = parsePagination(req.query.page ?? '1', req.query.limit ?? '20');
     const result = await bookingService.getAllBookings({
       search,
       status,
@@ -26,8 +32,40 @@ const getAllBookings = async (req, res, next) => {
 };
 
 /**
+ * GET /api/bookings/my-bookings
+ * List authenticated user's own reservations with pagination and optional status filter.
+ */
+const getMyBookings = async (req, res, next) => {
+  try {
+    const status = extractQueryString(req.query.status, 'status', { maxLength: 30 });
+    if (status && status !== 'all' && !VALID_STATUSES.includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid status filter. Allowed values: ${VALID_STATUSES.join(', ')}.`,
+      });
+    }
+
+    const pagination = parsePagination(req.query.page ?? '1', req.query.limit ?? '20');
+    const result = await bookingService.getMyBookings(req.user.id, {
+      status,
+      page: pagination.page,
+      limit: pagination.limit,
+    });
+
+    res.json({
+      success: true,
+      count: result.bookings.length,
+      bookings: result.bookings,
+      data: result.bookings,
+      pagination: result.pagination,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
  * GET /api/bookings/stats/overview
- * Dashboard statistics for bookings.
  */
 const getBookingStats = async (_req, res, next) => {
   try {
@@ -44,9 +82,9 @@ const getBookingStats = async (_req, res, next) => {
 
 /**
  * GET /api/bookings/:id
- * Get a single booking by ID (with room info).
- * Admin and staff have unrestricted access; guests may only access their own booking
- * (authoritatively matched by bookings.user_id when set, with fallback to verified JWT email for legacy/walk-in rows).
+ * Admin and staff have unrestricted access.
+ * Guests may ONLY access bookings authoritatively bound to their verified user_id
+ * (walk-in bookings with user_id = NULL are never accessible by unverified email match).
  */
 const getBookingById = async (req, res, next) => {
   try {
@@ -56,15 +94,7 @@ const getBookingById = async (req, res, next) => {
 
     if (!['admin', 'staff'].includes(userRole)) {
       const hasLinkedUser = booking.user_id !== undefined && booking.user_id !== null;
-      let isOwner = false;
-
-      if (hasLinkedUser) {
-        isOwner = Number(booking.user_id) === Number(req.user?.id);
-      } else {
-        const bookingEmail = (booking.guest_email || '').trim().toLowerCase();
-        const userEmail = (req.user?.email || '').trim().toLowerCase();
-        isOwner = Boolean(bookingEmail && userEmail && bookingEmail === userEmail);
-      }
+      const isOwner = hasLinkedUser && Number(booking.user_id) === Number(req.user?.id);
 
       if (!isOwner) {
         return res.status(403).json({
@@ -85,16 +115,16 @@ const getBookingById = async (req, res, next) => {
 
 /**
  * POST /api/bookings
- * Create a new booking.
- * Guests: bound to verified JWT user_id & email and forced to 'pending' status.
- * Admin/Staff: may create bookings on behalf of any guest.
+ * Fail-closed role handling: any non-(admin|staff) caller is strictly bound
+ * to their verified JWT user_id & email and forced to 'pending' status.
  */
 const createBooking = async (req, res, next) => {
   try {
     const userRole = (req.user?.role || '').toLowerCase();
+    const isPrivileged = ['admin', 'staff'].includes(userRole);
     let payload = { ...req.body };
 
-    if (userRole === 'guest') {
+    if (!isPrivileged) {
       payload = {
         ...payload,
         user_id: req.user.id,
@@ -103,7 +133,7 @@ const createBooking = async (req, res, next) => {
       };
     }
 
-    const booking = await bookingService.createBooking(payload);
+    const booking = await bookingService.createBooking(payload, { actorRole: userRole });
 
     res.status(201).json({
       success: true,
@@ -117,7 +147,6 @@ const createBooking = async (req, res, next) => {
 
 /**
  * PUT /api/bookings/:id
- * Update a booking.
  */
 const updateBooking = async (req, res, next) => {
   try {
@@ -136,12 +165,14 @@ const updateBooking = async (req, res, next) => {
 
 /**
  * PATCH /api/bookings/:id/status
- * Update booking status.
  */
 const updateBookingStatus = async (req, res, next) => {
   try {
     const bookingId = parsePositiveIntId(req.params.id, 'booking ID');
-    const booking = await bookingService.updateBookingStatus(bookingId, req.body.status);
+    const booking = await bookingService.updateBookingStatus(bookingId, req.body.status, {
+      actorUserId: req.user?.id || null,
+      reason: req.body.reason || null,
+    });
 
     res.json({
       success: true,
@@ -153,11 +184,36 @@ const updateBookingStatus = async (req, res, next) => {
   }
 };
 
+/**
+ * PATCH /api/bookings/:id/cancel
+ * Authenticated guest self-cancellation (enforces ownership & policy) or staff/admin cancellation.
+ */
+const cancelBooking = async (req, res, next) => {
+  try {
+    const bookingId = parsePositiveIntId(req.params.id, 'booking ID');
+    const booking = await bookingService.cancelBooking(bookingId, {
+      actorUserId: req.user.id,
+      actorRole: req.user.role,
+      reason: req.body?.reason || null,
+    });
+
+    res.json({
+      success: true,
+      message: 'Booking cancelled successfully.',
+      data: booking,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getAllBookings,
+  getMyBookings,
   getBookingById,
   createBooking,
   updateBooking,
   updateBookingStatus,
+  cancelBooking,
   getBookingStats,
 };

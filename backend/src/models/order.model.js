@@ -1,46 +1,34 @@
 const crypto = require('crypto');
 const db = require('../../config/db');
+const { getResortTodayIso } = require('../../config/envConfig');
+const { escapeLikePattern } = require('../../validators/commonValidator');
+const { AppError } = require('../../middleware/errorHandler');
 
 /**
  * Valid state machine transitions for in-room dining orders.
  * Terminal states: 'Delivered', 'Cancelled' (no transitions out).
  */
 const VALID_STATUS_TRANSITIONS = Object.freeze({
-  'Pending': Object.freeze(['In Kitchen', 'Cancelled']),
+  Pending: Object.freeze(['In Kitchen', 'Cancelled']),
   'In Kitchen': Object.freeze(['Out for Delivery', 'Cancelled']),
   'Out for Delivery': Object.freeze(['Delivered']),
-  'Delivered': Object.freeze([]), // Terminal
-  'Cancelled': Object.freeze([]), // Terminal
+  Delivered: Object.freeze([]),
+  Cancelled: Object.freeze([]),
 });
 
-/**
- * All allowed statuses matching PostgreSQL chk_orders_status_valid constraint.
- */
 const ALL_STATUSES = Object.freeze(['Pending', 'In Kitchen', 'Out for Delivery', 'Delivered', 'Cancelled']);
 
-/**
- * Safely parse a nullable positive integer user/room identifier for PostgreSQL FK columns.
- * Accepts positive integers or canonical numeric strings (e.g. 4 or '4'); returns null for null/undefined/empty.
- *
- * @param {number|string|null|undefined} value
- * @returns {number|null}
- */
+// Supports both legacy 6-hex codes and hardened 8-hex codes
+const ORDER_CODE_REGEX = /^ORD-\d{8}-[A-F0-9]{6,8}$/;
+
 function parseNullablePositiveInt(value) {
   if (value === undefined || value === null) return null;
   const str = typeof value === 'number' ? String(value) : typeof value === 'string' ? value.trim() : '';
   if (!/^[1-9]\d*$/.test(str)) return null;
   const parsed = Number(str);
-  return Number.isSafeInteger(parsed) ? parsed : null;
+  return Number.isSafeInteger(parsed) && parsed <= 2147483647 ? parsed : null;
 }
 
-/**
- * Format raw order rows into a clean, typed Order entity.
- *
- * @param {Object} orderRow - Primary row from orders table
- * @param {Array} [detailRows=[]] - Line item rows from order_details table
- * @param {Array} [historyRows=[]] - Audit rows from order_status_history table
- * @returns {Object|null}
- */
 function formatOrder(orderRow, detailRows = [], historyRows = []) {
   if (!orderRow) return null;
 
@@ -48,6 +36,7 @@ function formatOrder(orderRow, detailRows = [], historyRows = []) {
     order_id: orderRow.order_id,
     order_code: orderRow.order_code,
     room_id: orderRow.room_id !== undefined ? orderRow.room_id : null,
+    booking_id: orderRow.booking_id !== undefined ? orderRow.booking_id : null,
     room_number: orderRow.room_number,
     room_name: orderRow.room_name,
     customer_id: orderRow.customer_id !== undefined ? orderRow.customer_id : null,
@@ -82,69 +71,90 @@ function formatOrder(orderRow, detailRows = [], historyRows = []) {
 }
 
 /**
- * Generate a unique, human-friendly order code.
- * Example format: ORD-20261108-7F3A2B (19 characters, well within VARCHAR(30))
- *
- * @returns {string}
+ * Strip internal staff-only audit fields (staff user IDs and internal change reasons)
+ * from guest-facing order detail responses.
  */
-function generateOrderCode() {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  const randomSuffix = crypto.randomBytes(3).toString('hex').toUpperCase();
-  return `ORD-${year}${month}${day}-${randomSuffix}`;
+function sanitizeOrderForGuest(order) {
+  if (!order) return null;
+  return {
+    ...order,
+    status_history: (order.status_history || []).map((h) => ({
+      history_id: h.history_id,
+      previous_status: h.previous_status,
+      new_status: h.new_status,
+      created_at: h.created_at,
+    })),
+  };
 }
 
 /**
- * Order Model
- * Handles database operations for in-room dining orders, order details,
- * and order status history across PostgreSQL transactions.
+ * Generate a unique, human-friendly order code with 32 bits of random entropy (8 hex chars)
+ * using the resort's local calendar date (Asia/Colombo).
+ * Example: ORD-20261222-7F3A2B9C (21 chars, fits VARCHAR(30))
  */
+function generateOrderCode() {
+  const dateCompact = getResortTodayIso().replace(/-/g, '');
+  const randomSuffix = crypto.randomBytes(4).toString('hex').toUpperCase();
+  return `ORD-${dateCompact}-${randomSuffix}`;
+}
+
+function buildCanonicalRoomFields(room) {
+  const rawNum = String(room.room_number || '').trim();
+  const formattedRoomNumber = /^room\s+/i.test(rawNum) ? rawNum : `Room ${rawNum}`;
+  const formattedRoomName = room.name.toLowerCase().includes(formattedRoomNumber.toLowerCase())
+    ? room.name
+    : `${room.name} — ${formattedRoomNumber}`;
+  return { roomNumber: formattedRoomNumber, roomName: formattedRoomName };
+}
+
 class OrderModel {
-  /**
-   * Generates a unique order code.
-   *
-   * @returns {string}
-   */
   static generateCode() {
     return generateOrderCode();
   }
 
+  static get ALL_STATUSES() {
+    return ALL_STATUSES;
+  }
+
+  static get VALID_STATUS_TRANSITIONS() {
+    return VALID_STATUS_TRANSITIONS;
+  }
+
+  static get ORDER_CODE_REGEX() {
+    return ORDER_CODE_REGEX;
+  }
+
+  static sanitizeOrderForGuest(order) {
+    return sanitizeOrderForGuest(order);
+  }
+
   /**
-   * Creates an order with its details and initial status history inside a single transaction.
-   * Includes safe, limited retry (up to 3 attempts) in case of rare order_code unique constraint collisions.
+   * Fully transactional, TOCTOU-free, authorization-enforced in-room dining order creation.
    *
-   * @param {Object} data
-   * @param {string} [data.orderCode] - Unique order code (generated if omitted or regenerated on collision)
-   * @param {string} data.roomNumber - Verified room number (e.g. 'Room 3')
-   * @param {string} data.roomName - Verified room name
-   * @param {string|null} [data.customerId=null] - Optional guest/customer identifier
-   * @param {string|null} [data.specialNote=null] - Special delivery / dietary instructions
-   * @param {string} data.subtotal - Formatted numeric string (e.g. '24100.00')
-   * @param {string} data.serviceCharge - Formatted numeric string (e.g. '2410.00')
-   * @param {string} data.totalAmount - Formatted numeric string (e.g. '26510.00')
-   * @param {number} data.estimatedDeliveryMinutes - Estimated delivery turnaround
-   * @param {Array<Object>} data.items - Snapshotted order details
-   * @returns {Promise<Object>} Created order with full relations
+   * Executes inside a single PostgreSQL transaction:
+   * 1. Resolves room authoritatively from `rooms` (by room_id or room_number; NEVER hardcoded).
+   * 2. Verifies room is `active`.
+   * 3. For guest callers: verifies active `confirmed`/`checked_in` booking owned by `actorUserId`
+   *    for that room covering the resort's current date (`check_in <= today <= check_out`).
+   *    For admin/staff callers: explicit operational permission; optionally binds active booking.
+   * 4. Re-fetches and validates ALL requested `food_items` + `food_categories` (`FOR SHARE`),
+   *    verifying category active, item available, and daily special windows using PostgreSQL CURRENT_TIMESTAMP.
+   * 5. Calculates integer-cent totals authoritatively on the server and inserts `orders`,
+   *    immutable `order_details` snapshots, and initial `order_status_history`.
    */
-  static async create({
-    orderCode,
-    roomId = null,
-    roomNumber,
-    roomName,
-    customerId = null,
+  static async createAuthorizedOrder({
+    actorUserId,
+    actorRole,
+    requestedRoomId = null,
+    requestedRoomNumber = null,
     specialNote = null,
-    subtotal,
-    serviceCharge,
-    totalAmount,
-    estimatedDeliveryMinutes = 30,
-    items,
+    itemMap,
   }) {
     const maxRetries = 3;
-    let currentOrderCode = orderCode || generateOrderCode();
-    const normalizedCustomerId = parseNullablePositiveInt(customerId);
-    const normalizedRoomId = parseNullablePositiveInt(roomId);
+    const isStaffOrAdmin = ['admin', 'staff'].includes(String(actorRole || '').toLowerCase());
+    const resortToday = getResortTodayIso();
+    const itemIds = Array.from(itemMap.keys());
+    let currentOrderCode = generateOrderCode();
 
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
       const client = await db.pool.connect();
@@ -152,95 +162,241 @@ class OrderModel {
       try {
         await client.query('BEGIN');
 
-        // 1. Insert master orders record (status strictly 'Pending')
-        const orderInsertSql = `
-          INSERT INTO orders (
-            order_code,
-            room_id,
-            room_number,
-            room_name,
-            customer_id,
-            special_note,
+        // 1. Resolve room authoritatively from rooms table (FOR SHARE)
+        let roomRes;
+        if (requestedRoomId !== null && requestedRoomId !== undefined) {
+          roomRes = await client.query(
+            'SELECT id, room_number, name, status FROM rooms WHERE id = $1 FOR SHARE',
+            [requestedRoomId]
+          );
+        } else {
+          const trimmedRoomNumber = String(requestedRoomNumber || '').trim();
+          const strippedRoomNumber = trimmedRoomNumber.replace(/^room\s+/i, '').trim();
+          roomRes = await client.query(
+            `SELECT id, room_number, name, status
+             FROM rooms
+             WHERE LOWER(TRIM(room_number)) = LOWER($1)
+                OR LOWER(TRIM(room_number)) = LOWER($2)
+             LIMIT 1
+             FOR SHARE`,
+            [trimmedRoomNumber, strippedRoomNumber]
+          );
+        }
+
+        if (!roomRes.rows || roomRes.rows.length === 0) {
+          throw new AppError('Requested delivery room was not found in resort records.', 404);
+        }
+
+        const room = roomRes.rows[0];
+        if (room.status !== 'active') {
+          throw new AppError(
+            `In-room dining delivery is unavailable because room "${room.room_number}" is currently '${room.status}'.`,
+            422
+          );
+        }
+
+        // 2. Verify active booking authorization inside the transaction
+        let resolvedBookingId = null;
+        let resolvedCustomerId = parseNullablePositiveInt(actorUserId);
+
+        if (!isStaffOrAdmin) {
+          if (resolvedCustomerId === null) {
+            throw new AppError('Authentication required to place in-room dining orders.', 401);
+          }
+
+          const bookingRes = await client.query(
+            `SELECT id, reference, room_id, user_id, status, check_in, check_out
+             FROM bookings
+             WHERE room_id = $1
+               AND user_id = $2
+               AND status IN ('confirmed', 'checked_in')
+               AND check_in <= $3::date
+               AND check_out >= $3::date
+             ORDER BY CASE WHEN status = 'checked_in' THEN 0 ELSE 1 END, id DESC
+             LIMIT 1
+             FOR SHARE`,
+            [room.id, resolvedCustomerId, resortToday]
+          );
+
+          if (!bookingRes.rows || bookingRes.rows.length === 0) {
+            throw new AppError(
+              'In-room dining delivery requires an active confirmed or checked-in reservation for this room on today\'s date.',
+              403,
+              'ROOM_DELIVERY_UNAUTHORIZED'
+            );
+          }
+
+          resolvedBookingId = bookingRes.rows[0].id;
+        } else {
+          // Staff/Admin: optionally link any active checked-in/confirmed booking in that room
+          const activeRoomBookingRes = await client.query(
+            `SELECT id, user_id
+             FROM bookings
+             WHERE room_id = $1
+               AND status IN ('checked_in', 'confirmed')
+               AND check_in <= $2::date
+               AND check_out >= $2::date
+             ORDER BY CASE WHEN status = 'checked_in' THEN 0 ELSE 1 END, id DESC
+             LIMIT 1`,
+            [room.id, resortToday]
+          );
+          if (activeRoomBookingRes.rows && activeRoomBookingRes.rows.length > 0) {
+            resolvedBookingId = activeRoomBookingRes.rows[0].id;
+            if (activeRoomBookingRes.rows[0].user_id) {
+              resolvedCustomerId = activeRoomBookingRes.rows[0].user_id;
+            }
+          }
+        }
+
+        // 3. Re-fetch & lock food items + categories inside transaction using DB CURRENT_TIMESTAMP
+        const { rows: dbItems } = await client.query(
+          `SELECT
+             fi.item_id,
+             fi.name,
+             fi.price,
+             fi.prep_time_minutes,
+             fi.is_available,
+             fi.is_special,
+             fi.special_start_at,
+             fi.special_end_at,
+             fc.is_active AS category_is_active,
+             (fi.is_special AND fi.special_start_at IS NOT NULL AND fi.special_start_at > CURRENT_TIMESTAMP) AS special_not_started,
+             (fi.is_special AND fi.special_end_at IS NOT NULL AND fi.special_end_at < CURRENT_TIMESTAMP) AS special_ended
+           FROM food_items fi
+           JOIN food_categories fc ON fi.category_id = fc.category_id
+           WHERE fi.item_id = ANY($1::int[])
+           FOR SHARE OF fi, fc`,
+          [itemIds]
+        );
+
+        const dbItemMap = new Map(dbItems.map((it) => [it.item_id, it]));
+
+        for (const itemId of itemIds) {
+          const dbItem = dbItemMap.get(itemId);
+          if (!dbItem || !dbItem.category_is_active) {
+            throw new AppError(
+              `Food item with ID ${itemId} does not exist or belongs to an inactive category.`,
+              422,
+              'ITEM_UNAVAILABLE'
+            );
+          }
+          if (!dbItem.is_available) {
+            throw new AppError(
+              `Food item "${dbItem.name}" is currently sold out and cannot be ordered.`,
+              422,
+              'ITEM_UNAVAILABLE'
+            );
+          }
+          if (dbItem.special_not_started) {
+            throw new AppError(`Daily special "${dbItem.name}" is not yet active.`, 422, 'SPECIAL_INACTIVE');
+          }
+          if (dbItem.special_ended) {
+            throw new AppError(`Daily special "${dbItem.name}" is no longer active.`, 422, 'SPECIAL_INACTIVE');
+          }
+        }
+
+        // 4. Server-authoritative integer-cent pricing
+        let subtotalCents = 0;
+        const prepTimes = [];
+        const orderItems = [];
+
+        for (const [itemId, quantity] of itemMap.entries()) {
+          const dbItem = dbItemMap.get(itemId);
+          const unitPriceCents = Math.round(parseFloat(dbItem.price) * 100);
+          const lineTotalCents = unitPriceCents * quantity;
+          subtotalCents += lineTotalCents;
+          prepTimes.push(dbItem.prep_time_minutes || 20);
+
+          orderItems.push({
+            item_id: dbItem.item_id,
+            item_name: dbItem.name,
+            unit_price: (unitPriceCents / 100).toFixed(2),
+            quantity,
+            line_total: (lineTotalCents / 100).toFixed(2),
+          });
+        }
+
+        const serviceChargeCents = Math.round(subtotalCents * 0.1);
+        const grandTotalCents = subtotalCents + serviceChargeCents;
+
+        const subtotal = (subtotalCents / 100).toFixed(2);
+        const serviceCharge = (serviceChargeCents / 100).toFixed(2);
+        const totalAmount = (grandTotalCents / 100).toFixed(2);
+
+        const maxPrepTime = prepTimes.length > 0 ? Math.max(...prepTimes) : 20;
+        const estimatedDeliveryMinutes = Math.max(30, maxPrepTime + 10);
+        const { roomNumber, roomName } = buildCanonicalRoomFields(room);
+
+        // 5. Insert orders, order_details snapshots, and initial status history
+        const { rows: orderRows } = await client.query(
+          `INSERT INTO orders (
+             order_code,
+             room_id,
+             booking_id,
+             room_number,
+             room_name,
+             customer_id,
+             special_note,
+             subtotal,
+             service_charge,
+             total_amount,
+             status,
+             estimated_delivery_minutes
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'Pending', $11)
+           RETURNING *;`,
+          [
+            currentOrderCode,
+            room.id,
+            resolvedBookingId,
+            roomNumber,
+            roomName,
+            resolvedCustomerId,
+            specialNote,
             subtotal,
-            service_charge,
-            total_amount,
-            status,
-            estimated_delivery_minutes
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'Pending', $10)
-          RETURNING *;
-        `;
-        const orderParams = [
-          currentOrderCode,
-          normalizedRoomId,
-          roomNumber,
-          roomName,
-          normalizedCustomerId,
-          specialNote,
-          subtotal,
-          serviceCharge,
-          totalAmount,
-          estimatedDeliveryMinutes,
-        ];
-        const { rows: orderRows } = await client.query(orderInsertSql, orderParams);
+            serviceCharge,
+            totalAmount,
+            estimatedDeliveryMinutes,
+          ]
+        );
+
         const createdOrder = orderRows[0];
         const orderId = createdOrder.order_id;
-
-        // 2. Insert all order_details snapshots
         const insertedDetails = [];
-        for (const item of items) {
-          const detailInsertSql = `
-            INSERT INTO order_details (
-              order_id,
-              item_id,
-              item_name,
-              unit_price,
-              quantity,
-              line_total
-            ) VALUES ($1, $2, $3, $4, $5, $6)
-            RETURNING *;
-          `;
-          const detailParams = [
-            orderId,
-            item.item_id,
-            item.item_name,
-            item.unit_price,
-            item.quantity,
-            item.line_total,
-          ];
-          const { rows: detailRows } = await client.query(detailInsertSql, detailParams);
+
+        for (const item of orderItems) {
+          const { rows: detailRows } = await client.query(
+            `INSERT INTO order_details (order_id, item_id, item_name, unit_price, quantity, line_total)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             RETURNING *;`,
+            [orderId, item.item_id, item.item_name, item.unit_price, item.quantity, item.line_total]
+          );
           insertedDetails.push(detailRows[0]);
         }
 
-        // 3. Insert initial Pending order_status_history record
-        const historyInsertSql = `
-          INSERT INTO order_status_history (
-            order_id,
-            previous_status,
-            new_status,
-            changed_by_user_id,
-            change_reason
-          ) VALUES ($1, NULL, 'Pending', $2, 'Order placed by guest via in-room dining mobile app')
-          RETURNING *;
-        `;
-        const { rows: historyRows } = await client.query(historyInsertSql, [orderId, normalizedCustomerId]);
+        const reason = isStaffOrAdmin
+          ? 'In-room dining order placed by resort staff'
+          : 'Order placed by authenticated guest for verified stay';
+        const { rows: historyRows } = await client.query(
+          `INSERT INTO order_status_history (
+             order_id, previous_status, new_status, changed_by_user_id, change_reason
+           ) VALUES ($1, NULL, 'Pending', $2, $3)
+           RETURNING *;`,
+          [orderId, parseNullablePositiveInt(actorUserId), reason]
+        );
 
-        // 4. Commit transaction
         await client.query('COMMIT');
-
         return formatOrder(createdOrder, insertedDetails, historyRows);
       } catch (error) {
         try {
           await client.query('ROLLBACK');
-        } catch (rollbackError) {
-          // Safe handling: ignore rollback error if connection was dropped
+        } catch {
+          // Ignore rollback errors
         }
 
-        // Detect PostgreSQL unique constraint violation on order_code (error code '23505')
         const isOrderCodeCollision =
           error.code === '23505' &&
           (error.constraint === 'orders_order_code_key' ||
-            (error.detail && error.detail.includes('order_code')) ||
-            (error.message && error.message.includes('orders_order_code_key')));
+            (error.detail && error.detail.includes('order_code')));
 
         if (isOrderCodeCollision && attempt < maxRetries) {
           currentOrderCode = generateOrderCode();
@@ -255,72 +411,144 @@ class OrderModel {
   }
 
   /**
-   * Find order by primary key (order_id) with line items and status history.
-   *
-   * @param {number} orderId
-   * @returns {Promise<Object|null>}
+   * Direct atomic insert helper (retained for compatibility with mocked unit tests).
    */
-  static async findById(orderId) {
-    const orderSql = `SELECT * FROM orders WHERE order_id = $1;`;
-    const detailsSql = `SELECT * FROM order_details WHERE order_id = $1 ORDER BY order_detail_id ASC;`;
-    const historySql = `SELECT * FROM order_status_history WHERE order_id = $1 ORDER BY history_id ASC;`;
+  static async create({
+    orderCode,
+    roomId = null,
+    bookingId = null,
+    roomNumber,
+    roomName,
+    customerId = null,
+    specialNote = null,
+    subtotal,
+    serviceCharge,
+    totalAmount,
+    estimatedDeliveryMinutes = 30,
+    items,
+  }) {
+    const maxRetries = 3;
+    let currentOrderCode = orderCode || generateOrderCode();
+    const normalizedCustomerId = parseNullablePositiveInt(customerId);
+    const normalizedRoomId = parseNullablePositiveInt(roomId);
+    const normalizedBookingId = parseNullablePositiveInt(bookingId);
 
-    const { rows: orderRows } = await db.query(orderSql, [orderId]);
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      const client = await db.pool.connect();
+
+      try {
+        await client.query('BEGIN');
+
+        const { rows: orderRows } = await client.query(
+          `INSERT INTO orders (
+             order_code, room_id, booking_id, room_number, room_name, customer_id,
+             special_note, subtotal, service_charge, total_amount, status, estimated_delivery_minutes
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'Pending', $11)
+           RETURNING *;`,
+          [
+            currentOrderCode,
+            normalizedRoomId,
+            normalizedBookingId,
+            roomNumber,
+            roomName,
+            normalizedCustomerId,
+            specialNote,
+            subtotal,
+            serviceCharge,
+            totalAmount,
+            estimatedDeliveryMinutes,
+          ]
+        );
+        const createdOrder = orderRows[0];
+        const orderId = createdOrder.order_id;
+
+        const insertedDetails = [];
+        for (const item of items) {
+          const { rows: detailRows } = await client.query(
+            `INSERT INTO order_details (order_id, item_id, item_name, unit_price, quantity, line_total)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             RETURNING *;`,
+            [orderId, item.item_id, item.item_name, item.unit_price, item.quantity, item.line_total]
+          );
+          insertedDetails.push(detailRows[0]);
+        }
+
+        const { rows: historyRows } = await client.query(
+          `INSERT INTO order_status_history (
+             order_id, previous_status, new_status, changed_by_user_id, change_reason
+           ) VALUES ($1, NULL, 'Pending', $2, 'Order placed via in-room dining API')
+           RETURNING *;`,
+          [orderId, normalizedCustomerId]
+        );
+
+        await client.query('COMMIT');
+        return formatOrder(createdOrder, insertedDetails, historyRows);
+      } catch (error) {
+        try {
+          await client.query('ROLLBACK');
+        } catch {
+          // Ignore rollback errors
+        }
+
+        const isOrderCodeCollision =
+          error.code === '23505' &&
+          (error.constraint === 'orders_order_code_key' ||
+            (error.detail && error.detail.includes('order_code')));
+
+        if (isOrderCodeCollision && attempt < maxRetries) {
+          currentOrderCode = generateOrderCode();
+          continue;
+        }
+        throw error;
+      } finally {
+        client.release();
+      }
+    }
+  }
+
+  static async findById(orderId) {
+    const { rows: orderRows } = await db.query('SELECT * FROM orders WHERE order_id = $1;', [orderId]);
     if (orderRows.length === 0) return null;
 
-    const { rows: detailRows } = await db.query(detailsSql, [orderId]);
-    const { rows: historyRows } = await db.query(historySql, [orderId]);
+    const [{ rows: detailRows }, { rows: historyRows }] = await Promise.all([
+      db.query('SELECT * FROM order_details WHERE order_id = $1 ORDER BY order_detail_id ASC;', [orderId]),
+      db.query('SELECT * FROM order_status_history WHERE order_id = $1 ORDER BY history_id ASC;', [orderId]),
+    ]);
 
     return formatOrder(orderRows[0], detailRows, historyRows);
   }
 
-  /**
-   * Find order by unique human-friendly order code.
-   *
-   * @param {string} orderCode
-   * @returns {Promise<Object|null>}
-   */
   static async findByCode(orderCode) {
-    const orderSql = `SELECT * FROM orders WHERE order_code = $1;`;
-    const { rows: orderRows } = await db.query(orderSql, [orderCode]);
+    const { rows: orderRows } = await db.query('SELECT * FROM orders WHERE order_code = $1;', [orderCode]);
     if (orderRows.length === 0) return null;
 
     const orderId = orderRows[0].order_id;
-    const detailsSql = `SELECT * FROM order_details WHERE order_id = $1 ORDER BY order_detail_id ASC;`;
-    const historySql = `SELECT * FROM order_status_history WHERE order_id = $1 ORDER BY history_id ASC;`;
-
-    const { rows: detailRows } = await db.query(detailsSql, [orderId]);
-    const { rows: historyRows } = await db.query(historySql, [orderId]);
+    const [{ rows: detailRows }, { rows: historyRows }] = await Promise.all([
+      db.query('SELECT * FROM order_details WHERE order_id = $1 ORDER BY order_detail_id ASC;', [orderId]),
+      db.query('SELECT * FROM order_status_history WHERE order_id = $1 ORDER BY history_id ASC;', [orderId]),
+    ]);
 
     return formatOrder(orderRows[0], detailRows, historyRows);
   }
 
   /**
-   * Find safe, minimal order tracking projection by unique order code.
-   * Returns ONLY public progress fields (order_code, status, estimated_delivery_minutes,
-   * created_at, and item_count).
-   *
-   * STRICT PRIVACY GUARANTEE:
-   * Does NOT select or expose room numbers, room names, guest customer IDs,
-   * special delivery notes, pricing totals, item names, dish prices, or internal audit logs.
-   *
-   * @param {string} orderCode - Validated order code (e.g. 'ORD-20261121-7F3A2B')
-   * @returns {Promise<Object|null>}
+   * Public 5-field minimal order tracking projection (strictly PII-free).
+   * Counts total dish quantities ordered via SUM(d.quantity).
    */
   static async findTrackingByCode(orderCode) {
-    const queryText = `
-      SELECT 
-        o.order_code,
-        o.status,
-        o.estimated_delivery_minutes,
-        o.created_at,
-        COALESCE(COUNT(d.order_detail_id), 0)::int AS item_count
-      FROM orders o
-      LEFT JOIN order_details d ON o.order_id = d.order_id
-      WHERE o.order_code = $1
-      GROUP BY o.order_id, o.order_code, o.status, o.estimated_delivery_minutes, o.created_at;
-    `;
-    const { rows } = await db.query(queryText, [orderCode]);
+    const { rows } = await db.query(
+      `SELECT
+         o.order_code,
+         o.status,
+         o.estimated_delivery_minutes,
+         o.created_at,
+         COALESCE(SUM(d.quantity), 0)::int AS item_count
+       FROM orders o
+       LEFT JOIN order_details d ON o.order_id = d.order_id
+       WHERE o.order_code = $1
+       GROUP BY o.order_id, o.order_code, o.status, o.estimated_delivery_minutes, o.created_at;`,
+      [orderCode]
+    );
     if (rows.length === 0) return null;
 
     const row = rows[0];
@@ -333,38 +561,25 @@ class OrderModel {
     };
   }
 
-  /**
-   * Find safe, minimal order tracking projections for multiple order codes in a single query.
-   * Returns ONLY the approved five public fields per order:
-   * (order_code, status, estimated_delivery_minutes, created_at, item_count).
-   *
-   * STRICT PRIVACY GUARANTEE:
-   * Does NOT select or expose room numbers, room names, guest customer IDs,
-   * special delivery notes, pricing totals, item names, dish prices, or internal audit logs.
-   *
-   * @param {Array<string>} orderCodes - Array of validated order codes (1 to 10 codes)
-   * @returns {Promise<Array<Object>>}
-   */
   static async findBatchTrackingByCodes(orderCodes) {
     if (!Array.isArray(orderCodes) || orderCodes.length === 0) {
       return [];
     }
 
-    const queryText = `
-      SELECT 
-        o.order_code,
-        o.status,
-        o.estimated_delivery_minutes,
-        o.created_at,
-        COALESCE(COUNT(d.order_detail_id), 0)::int AS item_count
-      FROM orders o
-      LEFT JOIN order_details d ON o.order_id = d.order_id
-      WHERE o.order_code = ANY($1::text[])
-      GROUP BY o.order_id, o.order_code, o.status, o.estimated_delivery_minutes, o.created_at
-      ORDER BY o.created_at DESC;
-    `;
-
-    const { rows } = await db.query(queryText, [orderCodes]);
+    const { rows } = await db.query(
+      `SELECT
+         o.order_code,
+         o.status,
+         o.estimated_delivery_minutes,
+         o.created_at,
+         COALESCE(SUM(d.quantity), 0)::int AS item_count
+       FROM orders o
+       LEFT JOIN order_details d ON o.order_id = d.order_id
+       WHERE o.order_code = ANY($1::text[])
+       GROUP BY o.order_id, o.order_code, o.status, o.estimated_delivery_minutes, o.created_at
+       ORDER BY o.created_at DESC;`,
+      [orderCodes]
+    );
 
     return rows.map((row) => ({
       order_code: row.order_code,
@@ -375,39 +590,6 @@ class OrderModel {
     }));
   }
 
-  /**
-   * All allowed statuses matching PostgreSQL constraint.
-   */
-  static get ALL_STATUSES() {
-    return ALL_STATUSES;
-  }
-
-  /**
-   * State machine valid transitions lookup map.
-   */
-  static get VALID_STATUS_TRANSITIONS() {
-    return VALID_STATUS_TRANSITIONS;
-  }
-
-  /**
-   * Atomically transitions an order's status and records an audit log entry.
-   *
-   * Enforces:
-   * - Strict state machine transition rules.
-   * - Terminal state protection ('Delivered' and 'Cancelled' cannot be transitioned).
-   * - Meaningful cancellation reason requirement when cancelling from 'In Kitchen' (min 5 chars).
-   * - Concurrency protection via row-level locking (SELECT ... FOR UPDATE).
-   * - ACID transaction atomicity across orders and order_status_history tables.
-   * - Nullable changed_by_user_id (no untrusted client identities accepted).
-   *
-   * @param {Object} params
-   * @param {number} [params.orderId] - Order database ID (if provided)
-   * @param {string} [params.orderCode] - Unique order code (if provided)
-   * @param {string} params.nextStatus - Target status to transition into
-   * @param {string} [params.changeReason] - Reason for status change (required if cancelling from In Kitchen)
-   * @param {string|null} [params.changedByUserId=null] - Optional staff/user ID (nullable)
-   * @returns {Promise<Object>} Transition result
-   */
   static async transitionStatus({
     orderId,
     orderCode,
@@ -433,16 +615,15 @@ class OrderModel {
     try {
       await client.query('BEGIN');
 
-      // 1. Lock the order row exclusively to prevent concurrent transition race conditions
       const lockSql = orderId
-        ? `SELECT order_id, order_code, status FROM orders WHERE order_id = $1 FOR UPDATE;`
-        : `SELECT order_id, order_code, status FROM orders WHERE order_code = $1 FOR UPDATE;`;
+        ? 'SELECT order_id, order_code, status FROM orders WHERE order_id = $1 FOR UPDATE;'
+        : 'SELECT order_id, order_code, status FROM orders WHERE order_code = $1 FOR UPDATE;';
       const lockParam = orderId ? [orderId] : [orderCode.trim().toUpperCase()];
 
       const { rows: lockRows } = await client.query(lockSql, lockParam);
 
       if (lockRows.length === 0) {
-        const err = new Error(`Order not found for status transition.`);
+        const err = new Error('Order not found for status transition.');
         err.code = 'ORDER_NOT_FOUND';
         throw err;
       }
@@ -452,7 +633,6 @@ class OrderModel {
       const targetOrderId = lockedOrder.order_id;
       const resolvedOrderCode = lockedOrder.order_code;
 
-      // 2. Enforce Terminal State Rule ('Delivered' and 'Cancelled' are terminal)
       if (currentStatus === 'Delivered' || currentStatus === 'Cancelled') {
         const err = new Error(
           `Cannot transition order ${resolvedOrderCode}: "${currentStatus}" is a terminal state and cannot be modified.`
@@ -462,11 +642,10 @@ class OrderModel {
         throw err;
       }
 
-      // 3. Check State Transition Whitelist
       const allowedTransitions = VALID_STATUS_TRANSITIONS[currentStatus] || [];
       if (!allowedTransitions.includes(targetStatus)) {
         const err = new Error(
-          `Invalid status transition for order ${resolvedOrderCode}: Cannot transition from "${currentStatus}" to "${targetStatus}". Allowed transitions: ${allowedTransitions.length > 0 ? allowedTransitions.join(', ') : 'none (terminal)'}.`
+          `Invalid status transition for order ${resolvedOrderCode}: Cannot transition from "${currentStatus}" to "${targetStatus}". Allowed transitions: ${allowedTransitions.join(', ')}.`
         );
         err.code = 'INVALID_TRANSITION';
         err.currentStatus = currentStatus;
@@ -474,7 +653,6 @@ class OrderModel {
         throw err;
       }
 
-      // 4. Require Meaningful Cancellation Reason when cancelling from 'In Kitchen'
       const trimmedReason = typeof changeReason === 'string' ? changeReason.trim() : '';
       if (currentStatus === 'In Kitchen' && targetStatus === 'Cancelled') {
         if (!trimmedReason || trimmedReason.length < 5) {
@@ -486,46 +664,28 @@ class OrderModel {
         }
       }
 
-      // Format default reason if omitted for standard progress transitions
-      const validatedReason = trimmedReason.length > 0
-        ? trimmedReason.slice(0, 255)
-        : `Status transitioned from ${currentStatus} to ${targetStatus}`;
+      const validatedReason =
+        trimmedReason.length > 0
+          ? trimmedReason.slice(0, 255)
+          : `Status transitioned from ${currentStatus} to ${targetStatus}`;
 
-      // Validate changedByUserId as nullable positive integer for users(id) FK
       const validatedChangedBy = parseNullablePositiveInt(changedByUserId);
 
-      // 5. Update orders table status & updated_at
-      const updateOrderSql = `
-        UPDATE orders
-        SET status = $1, updated_at = CURRENT_TIMESTAMP
-        WHERE order_id = $2
-        RETURNING *;
-      `;
-      const { rows: updatedRows } = await client.query(updateOrderSql, [targetStatus, targetOrderId]);
+      const { rows: updatedRows } = await client.query(
+        'UPDATE orders SET status = $1, updated_at = CURRENT_TIMESTAMP WHERE order_id = $2 RETURNING *;',
+        [targetStatus, targetOrderId]
+      );
       const updatedOrder = updatedRows[0];
 
-      // 6. Insert audit log record in order_status_history
-      const historyInsertSql = `
-        INSERT INTO order_status_history (
-          order_id,
-          previous_status,
-          new_status,
-          changed_by_user_id,
-          change_reason
-        ) VALUES ($1, $2, $3, $4, $5)
-        RETURNING *;
-      `;
-      const historyParams = [
-        targetOrderId,
-        currentStatus,
-        targetStatus,
-        validatedChangedBy,
-        validatedReason,
-      ];
-      const { rows: historyRows } = await client.query(historyInsertSql, historyParams);
+      const { rows: historyRows } = await client.query(
+        `INSERT INTO order_status_history (
+           order_id, previous_status, new_status, changed_by_user_id, change_reason
+         ) VALUES ($1, $2, $3, $4, $5)
+         RETURNING *;`,
+        [targetOrderId, currentStatus, targetStatus, validatedChangedBy, validatedReason]
+      );
       const createdHistory = historyRows[0];
 
-      // 7. Commit atomic transaction
       await client.query('COMMIT');
 
       return {
@@ -546,8 +706,8 @@ class OrderModel {
     } catch (error) {
       try {
         await client.query('ROLLBACK');
-      } catch (rollbackError) {
-        // Safe handling: ignore rollback error if connection dropped
+      } catch {
+        // Ignore rollback errors
       }
       throw error;
     } finally {
@@ -555,17 +715,6 @@ class OrderModel {
     }
   }
 
-  /**
-   * Find orders for an authenticated customer/guest with deterministic ordering,
-   * batch-loaded line items, and pagination metadata.
-   *
-   * @param {string|number} customerId - Verified customer identifier
-   * @param {Object} [options={}]
-   * @param {number} [options.page=1] - 1-based page index
-   * @param {number} [options.limit=10] - Number of items per page (max 50)
-   * @param {string} [options.status] - Optional status filter
-   * @returns {Promise<{ orders: Array<Object>, total: number, page: number, limit: number, totalPages: number }>}
-   */
   static async findByCustomerId(customerId, { page = 1, limit = 10, status } = {}) {
     const normalizedCustomerId = parseNullablePositiveInt(customerId);
     if (normalizedCustomerId === null) {
@@ -586,9 +735,10 @@ class OrderModel {
 
     const whereClause = `WHERE ${conditions.join(' AND ')}`;
 
-    // 1. Get total matching count
-    const countSql = `SELECT COUNT(*)::int AS total FROM orders ${whereClause};`;
-    const { rows: countRows } = await db.query(countSql, params);
+    const { rows: countRows } = await db.query(
+      `SELECT COUNT(*)::int AS total FROM orders ${whereClause};`,
+      params
+    );
     const total = countRows[0]?.total || 0;
     const totalPages = Math.ceil(total / safeLimit) || 0;
 
@@ -596,36 +746,31 @@ class OrderModel {
       return { orders: [], total: 0, page: safePage, limit: safeLimit, totalPages: 0 };
     }
 
-    // 2. Select paginated orders with deterministic ordering
-    const queryParams = [...params, safeLimit, offset];
-    const selectSql = `
-      SELECT *
-      FROM orders
-      ${whereClause}
-      ORDER BY created_at DESC, order_id DESC
-      LIMIT $${params.length + 1} OFFSET $${params.length + 2};
-    `;
-    const { rows: orderRows } = await db.query(selectSql, queryParams);
+    const { rows: orderRows } = await db.query(
+      `SELECT *
+       FROM orders
+       ${whereClause}
+       ORDER BY created_at DESC, order_id DESC
+       LIMIT $${params.length + 1} OFFSET $${params.length + 2};`,
+      [...params, safeLimit, offset]
+    );
 
     if (orderRows.length === 0) {
       return { orders: [], total, page: safePage, limit: safeLimit, totalPages };
     }
 
-    // 3. Batch load line items (prevent N+1 queries)
     const orderIds = orderRows.map((o) => o.order_id);
-    const detailsSql = `
-      SELECT *
-      FROM order_details
-      WHERE order_id = ANY($1::int[])
-      ORDER BY order_id ASC, order_detail_id ASC;
-    `;
-    const { rows: detailRows } = await db.query(detailsSql, [orderIds]);
+    const { rows: detailRows } = await db.query(
+      `SELECT *
+       FROM order_details
+       WHERE order_id = ANY($1::int[])
+       ORDER BY order_id ASC, order_detail_id ASC;`,
+      [orderIds]
+    );
 
     const detailsByOrderId = new Map();
     for (const d of detailRows) {
-      if (!detailsByOrderId.has(d.order_id)) {
-        detailsByOrderId.set(d.order_id, []);
-      }
+      if (!detailsByOrderId.has(d.order_id)) detailsByOrderId.set(d.order_id, []);
       detailsByOrderId.get(d.order_id).push({
         order_detail_id: d.order_detail_id,
         order_id: d.order_id,
@@ -638,14 +783,14 @@ class OrderModel {
       });
     }
 
-    // 4. Map to clean receipt format
     const orders = orderRows.map((row) => ({
       order_id: row.order_id,
       order_code: row.order_code,
-      room_id: row.room_id !== undefined ? row.room_id : null,
+      room_id: row.room_id ?? null,
+      booking_id: row.booking_id ?? null,
       room_number: row.room_number,
       room_name: row.room_name,
-      customer_id: row.customer_id !== undefined ? row.customer_id : null,
+      customer_id: row.customer_id ?? null,
       special_note: row.special_note,
       subtotal: parseFloat(row.subtotal),
       service_charge: parseFloat(row.service_charge),
@@ -657,28 +802,12 @@ class OrderModel {
       items: detailsByOrderId.get(row.order_id) || [],
     }));
 
-    return {
-      orders,
-      total,
-      page: safePage,
-      limit: safeLimit,
-      totalPages,
-    };
+    return { orders, total, page: safePage, limit: safeLimit, totalPages };
   }
 
   /**
-   * Find all resort orders with flexible filtering, deterministic ordering,
-   * batch-loaded line items, status history, and pagination metadata (Staff & Admin).
-   *
-   * @param {Object} [filters={}]
-   * @param {string} [filters.status] - Filter by order status
-   * @param {string} [filters.room] - Filter by room number or name
-   * @param {string} [filters.date] - Filter by date (YYYY-MM-DD)
-   * @param {string} [filters.search] - Search by order_code or room_name
-   * @param {Object} [options={}]
-   * @param {number} [options.page=1] - 1-based page index
-   * @param {number} [options.limit=20] - Number of items per page (max 100)
-   * @returns {Promise<{ orders: Array<Object>, total: number, page: number, limit: number, totalPages: number }>}
+   * Find all resort orders with index-friendly date range filtering, escaped ILIKE search,
+   * batch-loaded details & status history, and pagination metadata (Staff & Admin).
    */
   static async findAll(filters = {}, { page = 1, limit = 20 } = {}) {
     const safePage = Math.max(1, parseInt(page, 10) || 1);
@@ -694,25 +823,34 @@ class OrderModel {
     }
 
     if (filters.room && typeof filters.room === 'string' && filters.room.trim().length > 0) {
-      params.push(`%${filters.room.trim()}%`);
-      conditions.push(`(room_number ILIKE $${params.length} OR room_name ILIKE $${params.length})`);
+      const escaped = escapeLikePattern(filters.room.trim());
+      params.push(`%${escaped}%`);
+      conditions.push(`(room_number ILIKE $${params.length} ESCAPE '\\' OR room_name ILIKE $${params.length} ESCAPE '\\')`);
     }
 
     if (filters.date && typeof filters.date === 'string' && filters.date.trim().length > 0) {
-      params.push(filters.date.trim());
-      conditions.push(`DATE(created_at) = $${params.length}::date`);
+      const dateStr = filters.date.trim();
+      params.push(`${dateStr}T00:00:00+05:30`);
+      const startIdx = params.length;
+      conditions.push(
+        `(created_at >= $${startIdx}::timestamptz AND created_at < ($${startIdx}::timestamptz + INTERVAL '1 day'))`
+      );
     }
 
     if (filters.search && typeof filters.search === 'string' && filters.search.trim().length > 0) {
-      params.push(`%${filters.search.trim()}%`);
-      conditions.push(`(order_code ILIKE $${params.length} OR room_name ILIKE $${params.length} OR room_number ILIKE $${params.length})`);
+      const escaped = escapeLikePattern(filters.search.trim());
+      params.push(`%${escaped}%`);
+      conditions.push(
+        `(order_code ILIKE $${params.length} ESCAPE '\\' OR room_name ILIKE $${params.length} ESCAPE '\\' OR room_number ILIKE $${params.length} ESCAPE '\\')`
+      );
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
-    // 1. Total matching count
-    const countSql = `SELECT COUNT(*)::int AS total FROM orders ${whereClause};`;
-    const { rows: countRows } = await db.query(countSql, params);
+    const { rows: countRows } = await db.query(
+      `SELECT COUNT(*)::int AS total FROM orders ${whereClause};`,
+      params
+    );
     const total = countRows[0]?.total || 0;
     const totalPages = Math.ceil(total / safeLimit) || 0;
 
@@ -720,47 +858,35 @@ class OrderModel {
       return { orders: [], total: 0, page: safePage, limit: safeLimit, totalPages: 0 };
     }
 
-    // 2. Select paginated orders with deterministic ordering
-    const queryParams = [...params, safeLimit, offset];
-    const selectSql = `
-      SELECT *
-      FROM orders
-      ${whereClause}
-      ORDER BY created_at DESC, order_id DESC
-      LIMIT $${params.length + 1} OFFSET $${params.length + 2};
-    `;
-    const { rows: orderRows } = await db.query(selectSql, queryParams);
+    const { rows: orderRows } = await db.query(
+      `SELECT *
+       FROM orders
+       ${whereClause}
+       ORDER BY created_at DESC, order_id DESC
+       LIMIT $${params.length + 1} OFFSET $${params.length + 2};`,
+      [...params, safeLimit, offset]
+    );
 
     if (orderRows.length === 0) {
       return { orders: [], total, page: safePage, limit: safeLimit, totalPages };
     }
 
-    // 3. Batch load line items and status history (prevent N+1 queries)
     const orderIds = orderRows.map((o) => o.order_id);
 
-    const detailsSql = `
-      SELECT *
-      FROM order_details
-      WHERE order_id = ANY($1::int[])
-      ORDER BY order_id ASC, order_detail_id ASC;
-    `;
-    const historySql = `
-      SELECT *
-      FROM order_status_history
-      WHERE order_id = ANY($1::int[])
-      ORDER BY order_id ASC, history_id ASC;
-    `;
-
     const [{ rows: detailRows }, { rows: historyRows }] = await Promise.all([
-      db.query(detailsSql, [orderIds]),
-      db.query(historySql, [orderIds]),
+      db.query(
+        'SELECT * FROM order_details WHERE order_id = ANY($1::int[]) ORDER BY order_id ASC, order_detail_id ASC;',
+        [orderIds]
+      ),
+      db.query(
+        'SELECT * FROM order_status_history WHERE order_id = ANY($1::int[]) ORDER BY order_id ASC, history_id ASC;',
+        [orderIds]
+      ),
     ]);
 
     const detailsByOrderId = new Map();
     for (const d of detailRows) {
-      if (!detailsByOrderId.has(d.order_id)) {
-        detailsByOrderId.set(d.order_id, []);
-      }
+      if (!detailsByOrderId.has(d.order_id)) detailsByOrderId.set(d.order_id, []);
       detailsByOrderId.get(d.order_id).push({
         order_detail_id: d.order_detail_id,
         order_id: d.order_id,
@@ -775,9 +901,7 @@ class OrderModel {
 
     const historyByOrderId = new Map();
     for (const h of historyRows) {
-      if (!historyByOrderId.has(h.order_id)) {
-        historyByOrderId.set(h.order_id, []);
-      }
+      if (!historyByOrderId.has(h.order_id)) historyByOrderId.set(h.order_id, []);
       historyByOrderId.get(h.order_id).push({
         history_id: h.history_id,
         order_id: h.order_id,
@@ -789,14 +913,14 @@ class OrderModel {
       });
     }
 
-    // 4. Map to complete staff management order format
     const orders = orderRows.map((row) => ({
       order_id: row.order_id,
       order_code: row.order_code,
-      room_id: row.room_id !== undefined ? row.room_id : null,
+      room_id: row.room_id ?? null,
+      booking_id: row.booking_id ?? null,
       room_number: row.room_number,
       room_name: row.room_name,
-      customer_id: row.customer_id !== undefined ? row.customer_id : null,
+      customer_id: row.customer_id ?? null,
       special_note: row.special_note,
       subtotal: parseFloat(row.subtotal),
       service_charge: parseFloat(row.service_charge),
@@ -809,12 +933,41 @@ class OrderModel {
       status_history: historyByOrderId.get(row.order_id) || [],
     }));
 
+    return { orders, total, page: safePage, limit: safeLimit, totalPages };
+  }
+
+  /**
+   * Real full-DB aggregate KPI counts for Web Admin Overview & Food Orders dashboard.
+   */
+  static async getStats() {
+    const resortToday = getResortTodayIso();
+    const { rows } = await db.query(
+      `SELECT
+         COUNT(*)::int AS total,
+         COUNT(*) FILTER (WHERE status = 'Pending')::int AS pending,
+         COUNT(*) FILTER (WHERE status = 'In Kitchen')::int AS in_kitchen,
+         COUNT(*) FILTER (WHERE status = 'Out for Delivery')::int AS out_for_delivery,
+         COUNT(*) FILTER (WHERE status = 'Delivered')::int AS delivered,
+         COUNT(*) FILTER (WHERE status = 'Cancelled')::int AS cancelled,
+         COUNT(*) FILTER (WHERE status IN ('Pending', 'In Kitchen', 'Out for Delivery'))::int AS active,
+         COALESCE(SUM(total_amount) FILTER (
+           WHERE status != 'Cancelled'
+             AND created_at >= ($1 || 'T00:00:00+05:30')::timestamptz
+             AND created_at < (($1 || 'T00:00:00+05:30')::timestamptz + INTERVAL '1 day')
+         ), 0)::numeric(12,2) AS today_revenue_lkr
+       FROM orders;`,
+      [resortToday]
+    );
+    const row = rows[0] || {};
     return {
-      orders,
-      total,
-      page: safePage,
-      limit: safeLimit,
-      totalPages,
+      total: Number(row.total || 0),
+      pending: Number(row.pending || 0),
+      in_kitchen: Number(row.in_kitchen || 0),
+      out_for_delivery: Number(row.out_for_delivery || 0),
+      delivered: Number(row.delivered || 0),
+      cancelled: Number(row.cancelled || 0),
+      active: Number(row.active || 0),
+      today_revenue_lkr: parseFloat(row.today_revenue_lkr || 0),
     };
   }
 }

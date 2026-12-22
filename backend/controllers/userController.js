@@ -12,7 +12,7 @@ const {
   validateRoleUpdate,
   validateStatusUpdate,
 } = require('../validators/userValidator');
-const { parsePositiveIntId } = require('../validators/commonValidator');
+const { parsePositiveIntId, parsePagination, extractQueryString } = require('../validators/commonValidator');
 const { validateChangePassword } = require('../validators/authValidator');
 
 /**
@@ -84,12 +84,31 @@ async function changePassword(req, res, next) {
  */
 async function getAllUsers(req, res, next) {
   try {
-    const { search, role, status } = req.query;
-    const users = await userService.getAllUsers({ search, role, status });
+    const search = extractQueryString(req.query.search, 'search');
+    const role = extractQueryString(req.query.role, 'role', { maxLength: 50 });
+    const status = extractQueryString(req.query.status, 'status', { maxLength: 20 });
+
+    let pagination = null;
+    if (req.query.page !== undefined || req.query.limit !== undefined) {
+      pagination = parsePagination(req.query.page ?? '1', req.query.limit ?? '20');
+    }
+
+    const result = await userService.getAllUsers({ search, role, status, pagination });
+
+    if (pagination) {
+      return res.json({
+        success: true,
+        total: result.total,
+        count: result.users.length,
+        pagination: result.pagination,
+        data: result.users,
+      });
+    }
+
     res.json({
       success: true,
-      total: users.length,
-      data: users,
+      total: result.users.length,
+      data: result.users,
     });
   } catch (error) {
     next(error);

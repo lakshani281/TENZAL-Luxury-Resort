@@ -1,12 +1,6 @@
 const db = require('../../config/db');
+const { escapeLikePattern } = require('../../validators/commonValidator');
 
-/**
- * Format database row into standard FoodItem entity.
- * Keeps numeric price accurate and provides both flat and structured category details.
- *
- * @param {Object} row
- * @returns {Object}
- */
 function formatFoodItem(row) {
   if (!row) return null;
 
@@ -42,167 +36,137 @@ function formatFoodItem(row) {
   };
 }
 
+const SELECT_ITEM_WITH_CATEGORY = `
+  SELECT
+    fi.item_id,
+    fi.category_id,
+    fi.name,
+    fi.subtitle,
+    fi.description,
+    fi.price,
+    fi.prep_time_minutes,
+    fi.image_url,
+    fi.is_available,
+    fi.is_special,
+    fi.special_badge,
+    fi.special_start_at,
+    fi.special_end_at,
+    fi.ingredients,
+    fi.created_at,
+    fi.updated_at,
+    fc.name AS category_name,
+    fc.slug AS category_slug,
+    fc.description AS category_description,
+    fc.display_order AS category_display_order,
+    fc.is_active AS category_is_active
+  FROM food_items fi
+  JOIN food_categories fc ON fi.category_id = fc.category_id
+`;
+
 /**
  * Food Item Model
- * Handles data access operations for food_items joined with food_categories.
+ * Handles data access and admin CRUD operations for food_items joined with food_categories.
  */
 class FoodItemModel {
-  /**
-   * Find food items with filtering and search support.
-   * Excludes items belonging to inactive categories (fc.is_active = TRUE).
-   *
-   * @param {Object} options
-   * @param {number} [options.categoryId] - Filter by specific category_id
-   * @param {string} [options.categorySlug] - Filter by category slug
-   * @param {string} [options.available='true'] - 'true', 'false', or 'all'
-   * @param {string} [options.search] - Case-insensitive search across name, subtitle, description
-   * @returns {Promise<Array>}
-   */
-  static async findAll({ categoryId, categorySlug, available = 'true', search } = {}) {
-    let queryText = `
-      SELECT 
-        fi.item_id,
-        fi.category_id,
-        fi.name,
-        fi.subtitle,
-        fi.description,
-        fi.price,
-        fi.prep_time_minutes,
-        fi.image_url,
-        fi.is_available,
-        fi.is_special,
-        fi.special_badge,
-        fi.special_start_at,
-        fi.special_end_at,
-        fi.ingredients,
-        fi.created_at,
-        fi.updated_at,
-        fc.name AS category_name,
-        fc.slug AS category_slug,
-        fc.description AS category_description,
-        fc.display_order AS category_display_order,
-        fc.is_active AS category_is_active
-      FROM food_items fi
-      JOIN food_categories fc ON fi.category_id = fc.category_id
-      WHERE fc.is_active = TRUE
-    `;
-
+  static async findAll({
+    categoryId,
+    categorySlug,
+    available = 'true',
+    search,
+    includeInactiveCategories = false,
+    onlySpecials = false,
+    pagination = null,
+  } = {}) {
+    const conditions = [];
     const params = [];
 
-    // Filter by category_id
+    if (!includeInactiveCategories) {
+      conditions.push('fc.is_active = TRUE');
+    }
+
     if (categoryId !== undefined && categoryId !== null) {
       params.push(categoryId);
-      queryText += ` AND fi.category_id = $${params.length}`;
+      conditions.push(`fi.category_id = $${params.length}`);
     }
 
-    // Filter by category_slug
     if (categorySlug) {
       params.push(categorySlug.toLowerCase());
-      queryText += ` AND LOWER(fc.slug) = $${params.length}`;
+      conditions.push(`LOWER(fc.slug) = $${params.length}`);
     }
 
-    // Filter by availability (defaults to available=true)
     if (available === 'true') {
-      queryText += ` AND fi.is_available = TRUE`;
+      conditions.push('fi.is_available = TRUE');
     } else if (available === 'false') {
-      queryText += ` AND fi.is_available = FALSE`;
+      conditions.push('fi.is_available = FALSE');
     }
-    // Note: if available === 'all', no condition on fi.is_available is added.
 
-    // Search across name, subtitle, and description using parameterized ILIKE
+    if (onlySpecials) {
+      conditions.push('fi.is_special = TRUE');
+    }
+
     if (search && search.trim().length > 0) {
-      params.push(`%${search.trim()}%`);
-      const searchParamIdx = params.length;
-      queryText += ` AND (
-        fi.name ILIKE $${searchParamIdx} 
-        OR fi.subtitle ILIKE $${searchParamIdx} 
-        OR fi.description ILIKE $${searchParamIdx}
-      )`;
+      const escaped = escapeLikePattern(search.trim());
+      params.push(`%${escaped}%`);
+      const idx = params.length;
+      conditions.push(`(
+        fi.name ILIKE $${idx} ESCAPE '\\'
+        OR COALESCE(fi.subtitle, '') ILIKE $${idx} ESCAPE '\\'
+        OR fi.description ILIKE $${idx} ESCAPE '\\'
+      )`);
     }
 
-    queryText += ` ORDER BY fc.display_order ASC, fi.name ASC, fi.item_id ASC;`;
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
-    const { rows } = await db.query(queryText, params);
+    if (pagination) {
+      const countRes = await db.query(
+        `SELECT COUNT(*)::int AS total
+         FROM food_items fi
+         JOIN food_categories fc ON fi.category_id = fc.category_id
+         ${whereClause};`,
+        params
+      );
+      const total = countRes.rows[0]?.total || 0;
+      const offset = (pagination.page - 1) * pagination.limit;
+      const dataParams = [...params, pagination.limit, offset];
+      const { rows } = await db.query(
+        `${SELECT_ITEM_WITH_CATEGORY}
+         ${whereClause}
+         ORDER BY fc.display_order ASC, fi.name ASC, fi.item_id ASC
+         LIMIT $${params.length + 1} OFFSET $${params.length + 2};`,
+        dataParams
+      );
+      return {
+        items: rows.map(formatFoodItem),
+        total,
+        page: pagination.page,
+        limit: pagination.limit,
+        totalPages: Math.max(1, Math.ceil(total / pagination.limit)),
+      };
+    }
+
+    const { rows } = await db.query(
+      `${SELECT_ITEM_WITH_CATEGORY}
+       ${whereClause}
+       ORDER BY fc.display_order ASC, fi.name ASC, fi.item_id ASC;`,
+      params
+    );
     return rows.map(formatFoodItem);
   }
 
-  /**
-   * Find a single food item by its primary key (item_id).
-   * Includes joined category information.
-   *
-   * @param {number} itemId - Positive integer
-   * @returns {Promise<Object|null>}
-   */
-  static async findById(itemId) {
+  static async findById(itemId, { includeInactiveCategories = false } = {}) {
     const queryText = `
-      SELECT 
-        fi.item_id,
-        fi.category_id,
-        fi.name,
-        fi.subtitle,
-        fi.description,
-        fi.price,
-        fi.prep_time_minutes,
-        fi.image_url,
-        fi.is_available,
-        fi.is_special,
-        fi.special_badge,
-        fi.special_start_at,
-        fi.special_end_at,
-        fi.ingredients,
-        fi.created_at,
-        fi.updated_at,
-        fc.name AS category_name,
-        fc.slug AS category_slug,
-        fc.description AS category_description,
-        fc.display_order AS category_display_order,
-        fc.is_active AS category_is_active
-      FROM food_items fi
-      JOIN food_categories fc ON fi.category_id = fc.category_id
-      WHERE fi.item_id = $1;
+      ${SELECT_ITEM_WITH_CATEGORY}
+      WHERE fi.item_id = $1
+      ${includeInactiveCategories ? '' : 'AND fc.is_active = TRUE'};
     `;
 
     const { rows } = await db.query(queryText, [itemId]);
     return rows.length > 0 ? formatFoodItem(rows[0]) : null;
   }
 
-  /**
-   * Find active daily specials.
-   * Only returns available items flagged as specials whose active window
-   * (special_start_at and special_end_at) includes CURRENT_TIMESTAMP.
-   * Excludes inactive categories.
-   *
-   * @param {Object} [options]
-   * @param {number} [options.categoryId]
-   * @param {string} [options.categorySlug]
-   * @returns {Promise<Array>}
-   */
   static async findDailySpecials({ categoryId, categorySlug } = {}) {
     let queryText = `
-      SELECT 
-        fi.item_id,
-        fi.category_id,
-        fi.name,
-        fi.subtitle,
-        fi.description,
-        fi.price,
-        fi.prep_time_minutes,
-        fi.image_url,
-        fi.is_available,
-        fi.is_special,
-        fi.special_badge,
-        fi.special_start_at,
-        fi.special_end_at,
-        fi.ingredients,
-        fi.created_at,
-        fi.updated_at,
-        fc.name AS category_name,
-        fc.slug AS category_slug,
-        fc.description AS category_description,
-        fc.display_order AS category_display_order,
-        fc.is_active AS category_is_active
-      FROM food_items fi
-      JOIN food_categories fc ON fi.category_id = fc.category_id
+      ${SELECT_ITEM_WITH_CATEGORY}
       WHERE fi.is_special = TRUE
         AND fi.is_available = TRUE
         AND fc.is_active = TRUE
@@ -222,10 +186,124 @@ class FoodItemModel {
       queryText += ` AND LOWER(fc.slug) = $${params.length}`;
     }
 
-    queryText += ` ORDER BY fc.display_order ASC, fi.name ASC, fi.item_id ASC;`;
+    queryText += ' ORDER BY fc.display_order ASC, fi.name ASC, fi.item_id ASC;';
 
     const { rows } = await db.query(queryText, params);
     return rows.map(formatFoodItem);
+  }
+
+  static async create({
+    category_id,
+    name,
+    subtitle = null,
+    description,
+    price,
+    prep_time_minutes = 20,
+    image_url,
+    is_available = true,
+    is_special = false,
+    special_badge = null,
+    special_start_at = null,
+    special_end_at = null,
+    ingredients = [],
+  }) {
+    const { rows } = await db.query(
+      `INSERT INTO food_items (
+         category_id, name, subtitle, description, price, prep_time_minutes,
+         image_url, is_available, is_special, special_badge,
+         special_start_at, special_end_at, ingredients
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+       RETURNING item_id;`,
+      [
+        Number(category_id),
+        String(name).trim(),
+        subtitle ? String(subtitle).trim() : null,
+        String(description).trim(),
+        Number(price).toFixed(2),
+        Number(prep_time_minutes) || 20,
+        String(image_url).trim(),
+        Boolean(is_available),
+        Boolean(is_special),
+        special_badge ? String(special_badge).trim() : null,
+        special_start_at || null,
+        special_end_at || null,
+        Array.isArray(ingredients) ? ingredients.map((s) => String(s).trim()).filter(Boolean) : [],
+      ]
+    );
+    return this.findById(rows[0].item_id, { includeInactiveCategories: true });
+  }
+
+  static async update(itemId, fields) {
+    const allowed = [
+      'category_id',
+      'name',
+      'subtitle',
+      'description',
+      'price',
+      'prep_time_minutes',
+      'image_url',
+      'is_available',
+      'is_special',
+      'special_badge',
+      'special_start_at',
+      'special_end_at',
+      'ingredients',
+    ];
+
+    const updates = [];
+    const params = [];
+    let idx = 1;
+
+    for (const key of allowed) {
+      if (fields[key] === undefined) continue;
+      let val = fields[key];
+      if (key === 'category_id' || key === 'prep_time_minutes') {
+        val = Number(val);
+      } else if (key === 'price') {
+        val = Number(val).toFixed(2);
+      } else if (key === 'is_available' || key === 'is_special') {
+        val = Boolean(val);
+      } else if (key === 'ingredients') {
+        val = Array.isArray(val) ? val.map((s) => String(s).trim()).filter(Boolean) : [];
+      } else if (key === 'subtitle' || key === 'special_badge' || key === 'special_start_at' || key === 'special_end_at') {
+        val = val === null || String(val).trim() === '' ? null : String(val).trim();
+      } else if (typeof val === 'string') {
+        val = val.trim();
+      }
+      updates.push(`${key} = $${idx++}`);
+      params.push(val);
+    }
+
+    if (updates.length === 0) {
+      return this.findById(itemId, { includeInactiveCategories: true });
+    }
+
+    updates.push('updated_at = CURRENT_TIMESTAMP');
+    params.push(itemId);
+
+    const { rows } = await db.query(
+      `UPDATE food_items
+       SET ${updates.join(', ')}
+       WHERE item_id = $${idx}
+       RETURNING item_id;`,
+      params
+    );
+
+    if (rows.length === 0) return null;
+    return this.findById(rows[0].item_id, { includeInactiveCategories: true });
+  }
+
+  static async updateAvailability(itemId, isAvailable) {
+    const { rows } = await db.query(
+      `UPDATE food_items
+       SET is_available = $1, updated_at = CURRENT_TIMESTAMP
+       WHERE item_id = $2
+       RETURNING item_id;`,
+      [Boolean(isAvailable), itemId]
+    );
+    if (rows.length === 0) return null;
+    return this.findById(rows[0].item_id, { includeInactiveCategories: true });
   }
 }
 
