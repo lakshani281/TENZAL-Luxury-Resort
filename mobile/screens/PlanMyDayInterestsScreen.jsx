@@ -11,20 +11,30 @@ import {
   Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { COLORS, SERIF_FONT } from '../theme/tokens';
 
-export default function PlanMyDayInterestsScreen({ navigation, onNext, onBack }) {
-  
-  const [selectedInterests, setSelectedInterests] = useState(['Nature', 'Food']);
+const INTEREST_OPTIONS = [
+  { id: 'Nature', label: 'Nature', icon: 'leaf-outline' },
+  { id: 'Adventure', label: 'Adventure', icon: 'trail-sign-outline' },
+  { id: 'Culture', label: 'Culture', icon: 'business-outline' },
+  { id: 'History', label: 'History', icon: 'library-outline' },
+  { id: 'Food', label: 'Food', icon: 'restaurant-outline' },
+  { id: 'Relaxation', label: 'Relaxation', icon: 'heart-outline' },
+];
 
-  const interestOptions = [
-    { id: 'Nature', label: 'Nature', icon: 'compass-outline' },
-    { id: 'Adventure', label: 'Adventure', icon: 'map-outline' },
-    { id: 'Culture', label: 'Culture', icon: 'image-outline' },
-    { id: 'Food', label: 'Food', icon: 'restaurant-outline' },
-    { id: 'Relaxation', label: 'Relaxation', icon: 'heart-outline' },
-  ];
+export default function PlanMyDayInterestsScreen({
+  navigation,
+  initialInterests = ['Nature', 'Food'],
+  onNext,
+  onBack,
+}) {
+  const [selectedInterests, setSelectedInterests] = useState(
+    Array.isArray(initialInterests) && initialInterests.length > 0 ? initialInterests : ['Nature', 'Food']
+  );
+  const [error, setError] = useState('');
 
   const toggleInterest = (id) => {
+    setError('');
     if (selectedInterests.includes(id)) {
       setSelectedInterests(selectedInterests.filter((item) => item !== id));
     } else {
@@ -33,34 +43,26 @@ export default function PlanMyDayInterestsScreen({ navigation, onNext, onBack })
   };
 
   const handleBack = () => {
-    if (onBack) {
-      onBack();
-    } else if (navigation && navigation.goBack) {
-      navigation.goBack();
-    }
+    if (onBack) onBack();
+    else if (navigation?.goBack) navigation.goBack();
   };
 
   const handleNext = () => {
-    if (onNext) {
-      onNext(selectedInterests);
-    } else if (navigation && navigation.navigate) {
-      navigation.navigate('Travel');
+    if (selectedInterests.length === 0) {
+      setError('Please choose at least one interest so we can tailor your itinerary.');
+      return;
     }
+    if (onNext) onNext(selectedInterests);
+    else if (navigation?.navigate) navigation.navigate('Travel');
   };
 
   return (
     <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor="#FAF9F6" />
+      <StatusBar barStyle="dark-content" backgroundColor={COLORS.background} />
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        
-        {/* Header Section */}
         <View style={styles.header}>
-          <TouchableOpacity 
-            style={styles.backButton} 
-            activeOpacity={0.7}
-            onPress={handleBack}
-          >
-            <Ionicons name="arrow-back" size={18} color="#2D3748" />
+          <TouchableOpacity style={styles.backButton} activeOpacity={0.7} onPress={handleBack}>
+            <Ionicons name="arrow-back" size={18} color={COLORS.primaryDark} />
           </TouchableOpacity>
           <View style={styles.headerTextContainer}>
             <Text style={styles.headerTitle}>Your day, your way</Text>
@@ -68,12 +70,10 @@ export default function PlanMyDayInterestsScreen({ navigation, onNext, onBack })
           </View>
         </View>
 
-        {/* Progress Bar (60% Progress for Step 3 of 5) */}
         <View style={styles.progressBarBackground}>
           <View style={styles.progressBarFill} />
         </View>
 
-        {/* Banner Image */}
         <View style={styles.imageContainer}>
           <Image
             source={{
@@ -84,31 +84,26 @@ export default function PlanMyDayInterestsScreen({ navigation, onNext, onBack })
           />
         </View>
 
-        {/* Titles */}
         <View style={styles.sectionContainer}>
           <Text style={styles.sectionCategory}>YOUR INTERESTS</Text>
           <Text style={styles.sectionTitle}>What feels good today?</Text>
-          <Text style={styles.sectionSubtitle}>Choose as many as you like.</Text>
+          <Text style={styles.sectionSubtitle}>Choose one or more themes for your Haputale itinerary.</Text>
         </View>
 
-        {/* Interests Grid */}
         <View style={styles.gridContainer}>
-          {interestOptions.map((item) => {
+          {INTEREST_OPTIONS.map((item) => {
             const isSelected = selectedInterests.includes(item.id);
             return (
               <TouchableOpacity
                 key={item.id}
-                style={[
-                  styles.optionCard,
-                  isSelected && styles.selectedOptionCard,
-                ]}
+                style={[styles.optionCard, isSelected && styles.selectedOptionCard]}
                 activeOpacity={0.8}
                 onPress={() => toggleInterest(item.id)}
               >
-                <Ionicons 
-                  name={item.icon} 
-                  size={20} 
-                  color={isSelected ? '#319795' : '#2D3748'} 
+                <Ionicons
+                  name={item.icon}
+                  size={18}
+                  color={isSelected ? COLORS.primary : COLORS.textSecondary}
                   style={styles.optionIcon}
                 />
                 <Text style={[styles.optionText, isSelected && styles.selectedOptionText]}>
@@ -116,7 +111,7 @@ export default function PlanMyDayInterestsScreen({ navigation, onNext, onBack })
                 </Text>
                 {isSelected && (
                   <View style={styles.checkIcon}>
-                    <Ionicons name="checkmark" size={14} color="#319795" />
+                    <Ionicons name="checkmark" size={14} color={COLORS.primary} />
                   </View>
                 )}
               </TouchableOpacity>
@@ -124,16 +119,12 @@ export default function PlanMyDayInterestsScreen({ navigation, onNext, onBack })
           })}
         </View>
 
-        {/* Continue Button */}
-        <TouchableOpacity 
-          style={styles.continueButton} 
-          activeOpacity={0.85}
-          onPress={handleNext}
-        >
-          <Text style={styles.continueButtonText}>Continue</Text>
-          <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
-        </TouchableOpacity>
+        {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
+        <TouchableOpacity style={styles.continueButton} activeOpacity={0.85} onPress={handleNext}>
+          <Text style={styles.continueButtonText}>Continue</Text>
+          <Ionicons name="arrow-forward" size={18} color={COLORS.white} />
+        </TouchableOpacity>
       </ScrollView>
     </SafeAreaView>
   );
@@ -142,7 +133,7 @@ export default function PlanMyDayInterestsScreen({ navigation, onNext, onBack })
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#FAF9F6',
+    backgroundColor: COLORS.background,
     paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight : 0,
   },
   scrollContent: {
@@ -159,11 +150,11 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: COLORS.surface,
     justifyContent: 'center',
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: COLORS.border,
     marginRight: 15,
   },
   headerTextContainer: {
@@ -172,17 +163,17 @@ const styles = StyleSheet.create({
   headerTitle: {
     fontSize: 22,
     fontWeight: '700',
-    color: '#1A365D',
-    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
+    color: COLORS.primaryDark,
+    fontFamily: SERIF_FONT,
   },
   headerSubtitle: {
     fontSize: 12,
-    color: '#718096',
+    color: COLORS.textSecondary,
     marginTop: 2,
   },
   progressBarBackground: {
     height: 4,
-    backgroundColor: '#E2E8F0',
+    backgroundColor: COLORS.border,
     borderRadius: 2,
     marginBottom: 20,
     overflow: 'hidden',
@@ -190,15 +181,15 @@ const styles = StyleSheet.create({
   progressBarFill: {
     width: '60%',
     height: '100%',
-    backgroundColor: '#319795',
+    backgroundColor: COLORS.primary,
   },
   imageContainer: {
     width: '100%',
-    height: 180,
+    height: 175,
     borderRadius: 16,
     overflow: 'hidden',
     marginBottom: 20,
-    backgroundColor: '#E2E8F0',
+    backgroundColor: COLORS.border,
   },
   image: {
     width: '100%',
@@ -210,55 +201,55 @@ const styles = StyleSheet.create({
   sectionCategory: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#319795',
+    color: COLORS.primary,
     letterSpacing: 1.2,
     marginBottom: 4,
   },
   sectionTitle: {
     fontSize: 24,
     fontWeight: '700',
-    color: '#1A365D',
+    color: COLORS.primaryDark,
     marginBottom: 4,
-    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
+    fontFamily: SERIF_FONT,
   },
   sectionSubtitle: {
     fontSize: 13,
-    color: '#718096',
+    color: COLORS.textSecondary,
   },
   gridContainer: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-between',
-    marginBottom: 25,
+    marginBottom: 16,
   },
   optionCard: {
     width: '48%',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    paddingVertical: 18,
+    backgroundColor: COLORS.surface,
+    borderRadius: 14,
+    paddingVertical: 16,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: COLORS.border,
     marginBottom: 12,
     position: 'relative',
   },
   selectedOptionCard: {
-    backgroundColor: '#E6FFFA',
-    borderColor: '#319795',
+    backgroundColor: COLORS.primarySoft,
+    borderColor: COLORS.primary,
     borderWidth: 1.5,
   },
   optionIcon: {
-    marginRight: 8,
+    marginRight: 7,
   },
   optionText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#2D3748',
+    color: COLORS.text,
   },
   selectedOptionText: {
-    color: '#234E52',
+    color: COLORS.primaryDark,
     fontWeight: '700',
   },
   checkIcon: {
@@ -266,17 +257,22 @@ const styles = StyleSheet.create({
     top: 8,
     right: 10,
   },
+  errorText: {
+    color: COLORS.danger,
+    fontSize: 12.5,
+    marginBottom: 12,
+  },
   continueButton: {
-    backgroundColor: '#319795',
-    borderRadius: 12,
+    backgroundColor: COLORS.primary,
+    borderRadius: 14,
     paddingVertical: 15,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 10,
+    marginTop: 6,
   },
   continueButtonText: {
-    color: '#FFFFFF',
+    color: COLORS.white,
     fontSize: 16,
     fontWeight: '600',
     marginRight: 8,

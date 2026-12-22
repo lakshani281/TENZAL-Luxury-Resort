@@ -1,33 +1,28 @@
-
 import React from 'react';
 import {
-  View,
   Text,
   TouchableOpacity,
   ScrollView,
   StyleSheet,
 } from 'react-native';
+import { COLORS } from '../theme/tokens';
 
-const categories = [
-  'For you',
-  'Nature',
-  'Culture',
-  'History',
-  'Religious',
-  'Adventure',
-];
+const DEFAULT_CATEGORIES = ['For you', 'Nature', 'Culture', 'History', 'Adventure', 'Scenic'];
 
 export default function CategoryFilter({
+  categories = DEFAULT_CATEGORIES,
   selectedCategory,
   onSelectCategory,
 }) {
+  const list = Array.isArray(categories) && categories.length > 0 ? categories : DEFAULT_CATEGORIES;
+
   return (
     <ScrollView
       horizontal
       showsHorizontalScrollIndicator={false}
       contentContainerStyle={styles.container}
     >
-      {categories.map((category) => {
+      {list.map((category) => {
         const isSelected = selectedCategory === category;
 
         return (
@@ -38,6 +33,7 @@ export default function CategoryFilter({
               styles.button,
               isSelected && styles.activeButton,
             ]}
+            activeOpacity={0.8}
           >
             <Text
               style={[
@@ -64,20 +60,20 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: 25,
     borderWidth: 1,
-    borderColor: '#E9E6DD',
-    backgroundColor: '#FFFFFF',
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surface,
     marginRight: 9,
   },
   activeButton: {
-    backgroundColor: '#347F8C',
-    borderColor: '#347F8C',
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
   },
   text: {
     fontSize: 12,
-    color: '#555B58',
+    color: COLORS.textSecondary,
     fontWeight: '600',
   },
   activeText: {
-    color: '#FFFFFF',
+    color: COLORS.white,
   },
 });

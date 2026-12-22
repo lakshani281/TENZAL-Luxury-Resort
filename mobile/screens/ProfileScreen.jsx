@@ -5,10 +5,11 @@ import {
   TextInput,
   ScrollView,
   TouchableOpacity,
-  StyleSheet,
   SafeAreaView,
   KeyboardAvoidingView,
   ActivityIndicator,
+  Modal,
+  StyleSheet,
   Platform,
   StatusBar,
 } from 'react-native';
@@ -16,8 +17,10 @@ import { Ionicons } from '@expo/vector-icons';
 import BottomNavigation from '../components/BottomNavigation';
 import { useAuth } from '../context/AuthContext';
 import { isSessionInvalidationError } from '../services/authStorage';
+import { COLORS, SERIF_FONT } from '../theme/tokens';
 
 const PHONE_REGEX = /^[\d\s+\-().]{6,25}$/;
+const DOB_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
 export default function ProfileScreen({
   isLoggedIn: isLoggedInProp,
@@ -26,8 +29,10 @@ export default function ProfileScreen({
   onSignIn,
   onCreateAccount,
   onSignOut,
+  onOpenMyBookings,
   onOpenSavedPlans,
   onOpenFoodMenu,
+  onOpenAbout,
 }) {
   const auth = useAuth();
   const isLoggedIn = auth ? auth.isAuthenticated : Boolean(isLoggedInProp);
@@ -39,17 +44,26 @@ export default function ProfileScreen({
   const [phone, setPhone] = useState('');
   const [country, setCountry] = useState('Sri Lanka');
   const [address, setAddress] = useState('');
+  const [dateOfBirth, setDateOfBirth] = useState('');
 
   const [isLoadingProfile, setIsLoadingProfile] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
 
+  // Change Password modal state
+  const [pwModalOpen, setPwModalOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPasswords, setShowPasswords] = useState(false);
+  const [isChangingPw, setIsChangingPw] = useState(false);
+  const [pwError, setPwError] = useState('');
+
   useEffect(() => {
     isEditingRef.current = isEditing;
   }, [isEditing]);
 
-  // Sync form fields from shared AuthContext user without clobbering active in-progress edits
   useEffect(() => {
     if (authUser) {
       if (!isEditingRef.current) {
@@ -57,6 +71,7 @@ export default function ProfileScreen({
         setPhone(authUser.phone || '');
         setCountry(authUser.country || 'Sri Lanka');
         setAddress(authUser.address || '');
+        setDateOfBirth(authUser.date_of_birth ? String(authUser.date_of_birth).slice(0, 10) : '');
       }
     } else {
       isEditingRef.current = false;
@@ -66,7 +81,6 @@ export default function ProfileScreen({
     }
   }, [authUser]);
 
-  // Load fresh profile details from GET /api/users/profile when authenticated
   useEffect(() => {
     let active = true;
     async function loadFreshProfile() {
@@ -93,6 +107,7 @@ export default function ProfileScreen({
     const trimmedPhone = phone.trim();
     const trimmedCountry = country.trim();
     const trimmedAddress = address.trim();
+    const trimmedDob = dateOfBirth.trim();
 
     if (trimmedName.length < 2 || trimmedName.length > 100) {
       return 'Full name must be between 2 and 100 characters.';
@@ -105,6 +120,9 @@ export default function ProfileScreen({
     }
     if (trimmedAddress.length > 300) {
       return 'Address must be under 300 characters.';
+    }
+    if (trimmedDob.length > 0 && !DOB_REGEX.test(trimmedDob)) {
+      return 'Date of birth must be in YYYY-MM-DD format (or left blank).';
     }
     return '';
   };
@@ -127,6 +145,7 @@ export default function ProfileScreen({
         phone: phone.trim(),
         country: country.trim() || 'Sri Lanka',
         address: address.trim(),
+        date_of_birth: dateOfBirth.trim() ? dateOfBirth.trim() : null,
       });
       isEditingRef.current = false;
       setIsEditing(false);
@@ -144,10 +163,53 @@ export default function ProfileScreen({
       setPhone(authUser.phone || '');
       setCountry(authUser.country || 'Sri Lanka');
       setAddress(authUser.address || '');
+      setDateOfBirth(authUser.date_of_birth ? String(authUser.date_of_birth).slice(0, 10) : '');
     }
     setErrorMessage('');
     isEditingRef.current = false;
     setIsEditing(false);
+  };
+
+  const handleChangePasswordSubmit = async () => {
+    if (isChangingPw) return;
+    setPwError('');
+
+    if (!currentPassword) {
+      setPwError('Please enter your current password.');
+      return;
+    }
+    if (newPassword.length < 8 || !/[A-Z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
+      setPwError('New password must be at least 8 characters with 1 uppercase letter and 1 number.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPwError('New passwords do not match.');
+      return;
+    }
+    if (newPassword === currentPassword) {
+      setPwError('New password must be different from your current password.');
+      return;
+    }
+
+    setIsChangingPw(true);
+    try {
+      await auth.changePassword({
+        currentPassword,
+        newPassword,
+        confirmPassword,
+      });
+      setPwModalOpen(false);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      if (onSignIn) {
+        onSignIn();
+      }
+    } catch (err) {
+      setPwError(err?.message || 'Failed to update password.');
+    } finally {
+      setIsChangingPw(false);
+    }
   };
 
   const handleSignOutPress = async () => {
@@ -168,7 +230,7 @@ export default function ProfileScreen({
 
   return (
     <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor="#FAF9F4" />
+      <StatusBar barStyle="dark-content" backgroundColor={COLORS.background} />
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -210,7 +272,7 @@ export default function ProfileScreen({
                       setIsEditing(true);
                     }}
                   >
-                    <Ionicons name="create-outline" size={16} color="#347F8C" />
+                    <Ionicons name="create-outline" size={16} color={COLORS.primary} />
                     <Text style={styles.editToggleText}>Edit</Text>
                   </TouchableOpacity>
                 )}
@@ -218,21 +280,21 @@ export default function ProfileScreen({
 
               {isLoadingProfile && (
                 <View style={styles.loadingBanner}>
-                  <ActivityIndicator size="small" color="#347F8C" />
+                  <ActivityIndicator size="small" color={COLORS.primary} />
                   <Text style={styles.loadingBannerText}>Syncing profile details...</Text>
                 </View>
               )}
 
               {errorMessage ? (
                 <View style={styles.errorBanner}>
-                  <Ionicons name="alert-circle-outline" size={16} color="#C53030" />
+                  <Ionicons name="alert-circle-outline" size={16} color={COLORS.danger} />
                   <Text style={styles.errorBannerText}>{errorMessage}</Text>
                 </View>
               ) : null}
 
               {successMessage ? (
                 <View style={styles.successBanner}>
-                  <Ionicons name="checkmark-circle-outline" size={16} color="#15803D" />
+                  <Ionicons name="checkmark-circle-outline" size={16} color={COLORS.success} />
                   <Text style={styles.successBannerText}>{successMessage}</Text>
                 </View>
               ) : null}
@@ -254,7 +316,7 @@ export default function ProfileScreen({
                         if (errorMessage) setErrorMessage('');
                       }}
                       placeholder="Full Name"
-                      placeholderTextColor="#99958E"
+                      placeholderTextColor={COLORS.textMuted}
                       editable={!isSaving}
                     />
 
@@ -267,8 +329,22 @@ export default function ProfileScreen({
                         if (errorMessage) setErrorMessage('');
                       }}
                       placeholder="+94 77 123 4567"
-                      placeholderTextColor="#99958E"
+                      placeholderTextColor={COLORS.textMuted}
                       keyboardType="phone-pad"
+                      editable={!isSaving}
+                    />
+
+                    <Text style={styles.fieldLabel}>DATE OF BIRTH (YYYY-MM-DD)</Text>
+                    <TextInput
+                      style={styles.textInput}
+                      value={dateOfBirth}
+                      onChangeText={(text) => {
+                        setDateOfBirth(text);
+                        if (errorMessage) setErrorMessage('');
+                      }}
+                      placeholder="Optional (e.g. 1995-06-15)"
+                      placeholderTextColor={COLORS.textMuted}
+                      autoCapitalize="none"
                       editable={!isSaving}
                     />
 
@@ -278,7 +354,7 @@ export default function ProfileScreen({
                       value={country}
                       onChangeText={setCountry}
                       placeholder="Sri Lanka"
-                      placeholderTextColor="#99958E"
+                      placeholderTextColor={COLORS.textMuted}
                       editable={!isSaving}
                     />
 
@@ -288,7 +364,7 @@ export default function ProfileScreen({
                       value={address}
                       onChangeText={setAddress}
                       placeholder="Street, City"
-                      placeholderTextColor="#99958E"
+                      placeholderTextColor={COLORS.textMuted}
                       multiline
                       editable={!isSaving}
                     />
@@ -309,7 +385,7 @@ export default function ProfileScreen({
                         disabled={isSaving}
                       >
                         {isSaving ? (
-                          <ActivityIndicator size="small" color="#FFFFFF" />
+                          <ActivityIndicator size="small" color={COLORS.white} />
                         ) : (
                           <Text style={styles.saveBtnText}>Save Changes</Text>
                         )}
@@ -321,6 +397,12 @@ export default function ProfileScreen({
                     <View style={styles.detailRow}>
                       <Text style={styles.detailLabel}>Phone</Text>
                       <Text style={styles.detailValue}>{authUser.phone || 'Not provided'}</Text>
+                    </View>
+                    <View style={styles.detailRow}>
+                      <Text style={styles.detailLabel}>Date of Birth</Text>
+                      <Text style={styles.detailValue}>
+                        {authUser.date_of_birth ? String(authUser.date_of_birth).slice(0, 10) : 'Not provided'}
+                      </Text>
                     </View>
                     <View style={styles.detailRow}>
                       <Text style={styles.detailLabel}>Country</Text>
@@ -338,21 +420,13 @@ export default function ProfileScreen({
             <View style={styles.guestCard}>
               <Text style={styles.guestTitle}>Sign in to your TENZAL account</Text>
               <Text style={styles.guestDesc}>
-                Access your saved itineraries, edit your guest profile, view in-room dining order history, and manage resort bookings.
+                Access your bookings, saved itineraries, edit your guest profile, and place stay-verified in-room dining orders.
               </Text>
               <View style={styles.authButtonsRow}>
-                <TouchableOpacity
-                  style={styles.primaryBtn}
-                  activeOpacity={0.85}
-                  onPress={onSignIn}
-                >
+                <TouchableOpacity style={styles.primaryBtn} activeOpacity={0.85} onPress={onSignIn}>
                   <Text style={styles.primaryBtnText}>Sign in</Text>
                 </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.secondaryBtn}
-                  activeOpacity={0.85}
-                  onPress={onCreateAccount}
-                >
+                <TouchableOpacity style={styles.secondaryBtn} activeOpacity={0.85} onPress={onCreateAccount}>
                   <Text style={styles.secondaryBtnText}>Create account</Text>
                 </TouchableOpacity>
               </View>
@@ -360,39 +434,153 @@ export default function ProfileScreen({
           )}
 
           <View style={styles.menuSection}>
-            <TouchableOpacity
-              style={styles.menuRow}
-              activeOpacity={0.75}
-              onPress={onOpenFoodMenu}
-            >
-              <Ionicons name="restaurant-outline" size={20} color="#347F8C" />
-              <Text style={styles.menuRowText}>In-Room Dining & Orders</Text>
-              <Ionicons name="chevron-forward" size={18} color="#99958E" />
+            <TouchableOpacity style={styles.menuRow} activeOpacity={0.75} onPress={onOpenMyBookings}>
+              <Ionicons name="key-outline" size={20} color={COLORS.primary} />
+              <Text style={styles.menuRowText}>My Room Bookings</Text>
+              <Ionicons name="chevron-forward" size={18} color={COLORS.textMuted} />
             </TouchableOpacity>
+
+            <TouchableOpacity style={styles.menuRow} activeOpacity={0.75} onPress={onOpenFoodMenu}>
+              <Ionicons name="restaurant-outline" size={20} color={COLORS.primary} />
+              <Text style={styles.menuRowText}>In-Room Dining & Orders</Text>
+              <Ionicons name="chevron-forward" size={18} color={COLORS.textMuted} />
+            </TouchableOpacity>
+
+            <TouchableOpacity style={styles.menuRow} activeOpacity={0.75} onPress={onOpenSavedPlans}>
+              <Ionicons name="map-outline" size={20} color={COLORS.primary} />
+              <Text style={styles.menuRowText}>Saved Day Plans</Text>
+              <Ionicons name="chevron-forward" size={18} color={COLORS.textMuted} />
+            </TouchableOpacity>
+
+            {isLoggedIn && (
+              <TouchableOpacity
+                style={styles.menuRow}
+                activeOpacity={0.75}
+                onPress={() => {
+                  setPwError('');
+                  setCurrentPassword('');
+                  setNewPassword('');
+                  setConfirmPassword('');
+                  setPwModalOpen(true);
+                }}
+              >
+                <Ionicons name="lock-closed-outline" size={20} color={COLORS.primary} />
+                <Text style={styles.menuRowText}>Change Password</Text>
+                <Ionicons name="chevron-forward" size={18} color={COLORS.textMuted} />
+              </TouchableOpacity>
+            )}
 
             <TouchableOpacity
               style={[styles.menuRow, { borderBottomWidth: 0 }]}
               activeOpacity={0.75}
-              onPress={onOpenSavedPlans}
+              onPress={onOpenAbout}
             >
-              <Ionicons name="map-outline" size={20} color="#347F8C" />
-              <Text style={styles.menuRowText}>Saved Day Plans</Text>
-              <Ionicons name="chevron-forward" size={18} color="#99958E" />
+              <Ionicons name="information-circle-outline" size={20} color={COLORS.primary} />
+              <Text style={styles.menuRowText}>About TENZAL Resort</Text>
+              <Ionicons name="chevron-forward" size={18} color={COLORS.textMuted} />
             </TouchableOpacity>
           </View>
 
           {isLoggedIn && (
-            <TouchableOpacity
-              style={styles.logoutBtn}
-              activeOpacity={0.85}
-              onPress={handleSignOutPress}
-            >
-              <Ionicons name="log-out-outline" size={18} color="#C53030" />
+            <TouchableOpacity style={styles.logoutBtn} activeOpacity={0.85} onPress={handleSignOutPress}>
+              <Ionicons name="log-out-outline" size={18} color={COLORS.danger} />
               <Text style={styles.logoutBtnText}>Sign out</Text>
             </TouchableOpacity>
           )}
         </ScrollView>
       </KeyboardAvoidingView>
+
+      {/* Change Password Modal */}
+      <Modal
+        visible={pwModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => !isChangingPw && setPwModalOpen(false)}
+      >
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
+          <View style={styles.modalSheet}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Change Password</Text>
+              <TouchableOpacity onPress={() => !isChangingPw && setPwModalOpen(false)}>
+                <Ionicons name="close" size={22} color={COLORS.primaryDark} />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.modalSub}>
+              Changing your password signs out existing sessions across devices.
+            </Text>
+
+            {pwError ? (
+              <View style={styles.errorBanner}>
+                <Ionicons name="alert-circle-outline" size={16} color={COLORS.danger} />
+                <Text style={styles.errorBannerText}>{pwError}</Text>
+              </View>
+            ) : null}
+
+            <Text style={styles.fieldLabel}>CURRENT PASSWORD</Text>
+            <TextInput
+              style={styles.textInput}
+              value={currentPassword}
+              onChangeText={setCurrentPassword}
+              secureTextEntry={!showPasswords}
+              placeholder="Enter current password"
+              placeholderTextColor={COLORS.textMuted}
+              autoCapitalize="none"
+              editable={!isChangingPw}
+            />
+
+            <Text style={styles.fieldLabel}>NEW PASSWORD</Text>
+            <TextInput
+              style={styles.textInput}
+              value={newPassword}
+              onChangeText={setNewPassword}
+              secureTextEntry={!showPasswords}
+              placeholder="Min. 8 chars, 1 uppercase, 1 number"
+              placeholderTextColor={COLORS.textMuted}
+              autoCapitalize="none"
+              editable={!isChangingPw}
+            />
+
+            <Text style={styles.fieldLabel}>CONFIRM NEW PASSWORD</Text>
+            <TextInput
+              style={styles.textInput}
+              value={confirmPassword}
+              onChangeText={setConfirmPassword}
+              secureTextEntry={!showPasswords}
+              placeholder="Repeat new password"
+              placeholderTextColor={COLORS.textMuted}
+              autoCapitalize="none"
+              editable={!isChangingPw}
+            />
+
+            <TouchableOpacity
+              style={styles.showPwRow}
+              onPress={() => setShowPasswords((v) => !v)}
+            >
+              <Ionicons
+                name={showPasswords ? 'eye-outline' : 'eye-off-outline'}
+                size={16}
+                color={COLORS.primary}
+              />
+              <Text style={styles.showPwText}>{showPasswords ? 'Hide passwords' : 'Show passwords'}</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.saveBtn, { marginTop: 14 }, isChangingPw && { opacity: 0.7 }]}
+              onPress={handleChangePasswordSubmit}
+              disabled={isChangingPw}
+            >
+              {isChangingPw ? (
+                <ActivityIndicator size="small" color={COLORS.white} />
+              ) : (
+                <Text style={styles.saveBtnText}>Update Password</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
 
       <BottomNavigation activeTab="Profile" onTabPress={onTabPress} />
     </SafeAreaView>
@@ -402,7 +590,7 @@ export default function ProfileScreen({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#FAF9F4',
+    backgroundColor: COLORS.background,
     paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight : 0,
   },
   scrollContent: {
@@ -414,7 +602,7 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   brand: {
-    color: '#347F8C',
+    color: COLORS.primary,
     fontSize: 11,
     fontWeight: '700',
     letterSpacing: 2,
@@ -423,15 +611,15 @@ const styles = StyleSheet.create({
   heading: {
     fontSize: 24,
     fontWeight: '700',
-    color: '#263B39',
-    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
+    color: COLORS.text,
+    fontFamily: SERIF_FONT,
   },
   profileCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: COLORS.surface,
     borderWidth: 1,
-    borderColor: '#EAE8E0',
+    borderColor: COLORS.border,
     borderRadius: 16,
     padding: 18,
     marginBottom: 14,
@@ -440,7 +628,7 @@ const styles = StyleSheet.create({
     width: 54,
     height: 54,
     borderRadius: 27,
-    backgroundColor: '#EDF2ED',
+    backgroundColor: COLORS.primarySoft,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 14,
@@ -448,8 +636,8 @@ const styles = StyleSheet.create({
   avatarInitials: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#347F8C',
-    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
+    color: COLORS.primary,
+    fontFamily: SERIF_FONT,
   },
   profileInfo: {
     flex: 1,
@@ -457,16 +645,16 @@ const styles = StyleSheet.create({
   profileName: {
     fontSize: 17,
     fontWeight: '700',
-    color: '#263B39',
+    color: COLORS.text,
   },
   profileEmail: {
     fontSize: 13,
-    color: '#77766F',
+    color: COLORS.textSecondary,
     marginTop: 2,
   },
   roleBadge: {
     alignSelf: 'flex-start',
-    backgroundColor: '#EDF2ED',
+    backgroundColor: COLORS.primarySoft,
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 8,
@@ -475,13 +663,13 @@ const styles = StyleSheet.create({
   roleText: {
     fontSize: 10,
     fontWeight: '700',
-    color: '#347F8C',
+    color: COLORS.primary,
   },
   editToggleBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#EDF2ED',
+    backgroundColor: COLORS.primarySoft,
     paddingHorizontal: 10,
     paddingVertical: 7,
     borderRadius: 10,
@@ -489,7 +677,7 @@ const styles = StyleSheet.create({
   editToggleText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#347F8C',
+    color: COLORS.primary,
   },
   loadingBanner: {
     flexDirection: 'row',
@@ -500,7 +688,7 @@ const styles = StyleSheet.create({
   },
   loadingBannerText: {
     fontSize: 12,
-    color: '#5E7480',
+    color: COLORS.textSecondary,
   },
   errorBanner: {
     flexDirection: 'row',
@@ -515,7 +703,7 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   errorBannerText: {
-    color: '#C53030',
+    color: COLORS.danger,
     fontSize: 13,
     flex: 1,
   },
@@ -532,14 +720,14 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   successBannerText: {
-    color: '#15803D',
+    color: COLORS.success,
     fontSize: 13,
     flex: 1,
   },
   detailsCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: COLORS.surface,
     borderWidth: 1,
-    borderColor: '#EAE8E0',
+    borderColor: COLORS.border,
     borderRadius: 16,
     padding: 18,
     marginBottom: 18,
@@ -547,8 +735,8 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 16,
     fontWeight: '700',
-    color: '#263B39',
-    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
+    color: COLORS.text,
+    fontFamily: SERIF_FONT,
     marginBottom: 12,
   },
   readOnlyList: {
@@ -559,17 +747,17 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingVertical: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#F3F1EA',
+    borderBottomColor: COLORS.borderLight,
     gap: 12,
   },
   detailLabel: {
     fontSize: 13,
-    color: '#77766F',
+    color: COLORS.textSecondary,
   },
   detailValue: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#263B39',
+    color: COLORS.text,
     flex: 1,
     textAlign: 'right',
   },
@@ -577,19 +765,19 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '700',
     letterSpacing: 1,
-    color: '#77766F',
+    color: COLORS.textSecondary,
     marginTop: 10,
     marginBottom: 6,
   },
   textInput: {
-    backgroundColor: '#FAF9F4',
+    backgroundColor: COLORS.background,
     borderWidth: 1,
-    borderColor: '#E5E2DC',
+    borderColor: COLORS.border,
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 10,
     fontSize: 14,
-    color: '#263B39',
+    color: COLORS.text,
   },
   multilineInput: {
     minHeight: 64,
@@ -602,32 +790,32 @@ const styles = StyleSheet.create({
   },
   cancelBtn: {
     flex: 1,
-    backgroundColor: '#EDF2ED',
+    backgroundColor: COLORS.primarySoft,
     paddingVertical: 12,
     borderRadius: 12,
     alignItems: 'center',
   },
   cancelBtnText: {
-    color: '#347F8C',
+    color: COLORS.primary,
     fontWeight: '700',
     fontSize: 14,
   },
   saveBtn: {
     flex: 1,
-    backgroundColor: '#347F8C',
+    backgroundColor: COLORS.primary,
     paddingVertical: 12,
     borderRadius: 12,
     alignItems: 'center',
   },
   saveBtnText: {
-    color: '#FFFFFF',
+    color: COLORS.white,
     fontWeight: '700',
     fontSize: 14,
   },
   guestCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: COLORS.surface,
     borderWidth: 1,
-    borderColor: '#EAE8E0',
+    borderColor: COLORS.border,
     borderRadius: 16,
     padding: 18,
     marginBottom: 20,
@@ -635,12 +823,12 @@ const styles = StyleSheet.create({
   guestTitle: {
     fontSize: 17,
     fontWeight: '700',
-    color: '#263B39',
+    color: COLORS.text,
     marginBottom: 6,
   },
   guestDesc: {
     fontSize: 13,
-    color: '#77766F',
+    color: COLORS.textSecondary,
     lineHeight: 19,
     marginBottom: 16,
   },
@@ -650,32 +838,32 @@ const styles = StyleSheet.create({
   },
   primaryBtn: {
     flex: 1,
-    backgroundColor: '#347F8C',
+    backgroundColor: COLORS.primary,
     paddingVertical: 12,
     borderRadius: 12,
     alignItems: 'center',
   },
   primaryBtnText: {
-    color: '#FFFFFF',
+    color: COLORS.white,
     fontWeight: '700',
     fontSize: 14,
   },
   secondaryBtn: {
     flex: 1,
-    backgroundColor: '#EDF2ED',
+    backgroundColor: COLORS.primarySoft,
     paddingVertical: 12,
     borderRadius: 12,
     alignItems: 'center',
   },
   secondaryBtnText: {
-    color: '#347F8C',
+    color: COLORS.primary,
     fontWeight: '700',
     fontSize: 14,
   },
   menuSection: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: COLORS.surface,
     borderWidth: 1,
-    borderColor: '#EAE8E0',
+    borderColor: COLORS.border,
     borderRadius: 16,
     overflow: 'hidden',
     marginBottom: 20,
@@ -685,14 +873,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 16,
     borderBottomWidth: 1,
-    borderBottomColor: '#F3F1EA',
+    borderBottomColor: COLORS.borderLight,
   },
   menuRowText: {
     flex: 1,
     marginLeft: 12,
     fontSize: 14,
     fontWeight: '600',
-    color: '#263B39',
+    color: COLORS.text,
   },
   logoutBtn: {
     flexDirection: 'row',
@@ -705,9 +893,49 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
   },
   logoutBtnText: {
-    color: '#C53030',
+    color: COLORS.danger,
     fontWeight: '700',
     fontSize: 14,
     marginLeft: 8,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'flex-end',
+  },
+  modalSheet: {
+    backgroundColor: COLORS.surface,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 22,
+    paddingBottom: 32,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  modalTitle: {
+    fontFamily: SERIF_FONT,
+    fontSize: 20,
+    fontWeight: '700',
+    color: COLORS.text,
+  },
+  modalSub: {
+    fontSize: 12.5,
+    color: COLORS.textSecondary,
+    marginBottom: 10,
+  },
+  showPwRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 12,
+  },
+  showPwText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: COLORS.primary,
   },
 });

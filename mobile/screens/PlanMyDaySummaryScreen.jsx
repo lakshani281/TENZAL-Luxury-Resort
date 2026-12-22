@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   StyleSheet,
   Text,
@@ -10,35 +10,138 @@ import {
   StatusBar,
   Platform,
   Modal,
+  ActivityIndicator,
+  Linking,
+  Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useAuth } from '../context/AuthContext';
+import { generateDayPlan, saveDayPlan } from '../services/planApi';
+import { resolveDestinationImage } from '../services/destinationApi';
+import { isSessionInvalidationError } from '../services/authStorage';
+import { COLORS, SERIF_FONT, formatLkr } from '../theme/tokens';
 
-export default function PlanMyDaySummaryScreen({ 
-  navigation, 
-  isLoggedIn = false,
-  onBack, 
-  onEdit, 
-  onRegenerate, 
-  onLogin, 
+export default function PlanMyDaySummaryScreen({
+  navigation,
+  isLoggedIn: isLoggedInProp = false,
+  preferences,
+  savedPlan = null,
+  onPlanGenerated,
+  onBack,
+  onEdit,
+  onLogin,
   onCreateAccount,
   onSavePlanDirect,
   onViewSavedPlansDirect,
 }) {
+  const auth = useAuth();
+  const isLoggedIn = auth ? auth.isAuthenticated : isLoggedInProp;
+  const token = auth?.token;
+
+  const [plan, setPlan] = useState(savedPlan || null);
+  const [loading, setLoading] = useState(!savedPlan);
+  const [error, setError] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const [isLoginModalVisible, setIsLoginModalVisible] = useState(false);
 
+  const loadGeneratedPlan = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    setSaveError('');
+    try {
+      const generated = await generateDayPlan({
+        duration: preferences?.duration || 'Full Day',
+        custom_hours: preferences?.custom_hours || null,
+        budget_lkr: preferences?.budget_lkr || 25000,
+        interests: preferences?.interests || ['Nature', 'Food'],
+        travel_mode: preferences?.travel_mode || 'Tuk-Tuk',
+        travellers: preferences?.travellers || 2,
+      });
+      setPlan(generated);
+      onPlanGenerated?.(generated);
+    } catch (err) {
+      setError(err?.message || 'Unable to generate your personalized itinerary. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  }, [preferences, onPlanGenerated]);
+
+  useEffect(() => {
+    if (savedPlan) {
+      setPlan(savedPlan);
+      setLoading(false);
+    } else {
+      loadGeneratedPlan();
+    }
+  }, [savedPlan, loadGeneratedPlan]);
+
   const handleBack = () => {
-    if (onBack) {
-      onBack();
-    } else if (navigation && navigation.goBack) {
-      navigation.goBack();
+    if (onBack) onBack();
+    else if (navigation?.goBack) navigation.goBack();
+  };
+
+  const handleOpenRoutePreview = async () => {
+    const stops = Array.isArray(plan?.stops) ? plan.stops : [];
+    const coordStops = stops.filter(
+      (s) => s.latitude !== null && s.latitude !== undefined && s.longitude !== null && s.longitude !== undefined
+    );
+    if (coordStops.length === 0) {
+      Alert.alert('Route Preview', 'No map coordinates available for these stops.');
+      return;
+    }
+
+    const origin = '6.7680,80.9580'; // TENZAL Resort Haputale
+    const last = coordStops[coordStops.length - 1];
+    const destination = `${last.latitude},${last.longitude}`;
+    const waypoints = coordStops
+      .slice(0, -1)
+      .map((s) => `${s.latitude},${s.longitude}`)
+      .join('|');
+    const url = `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${destination}${
+      waypoints ? `&waypoints=${encodeURIComponent(waypoints)}` : ''
+    }`;
+
+    try {
+      await Linking.openURL(url);
+    } catch {
+      Alert.alert('Maps Unavailable', 'Could not open Google Maps on this device.');
     }
   };
 
-  const handleSavePlanPress = () => {
-    if (isLoggedIn && onSavePlanDirect) {
-      onSavePlanDirect();
-    } else {
+  const handleSavePlanPress = async () => {
+    if (!plan) return;
+    if (!isLoggedIn || !token) {
       setIsLoginModalVisible(true);
+      return;
+    }
+
+    setIsSaving(true);
+    setSaveError('');
+    try {
+      const saved = await saveDayPlan(
+        {
+          title: plan.title,
+          duration: plan.duration,
+          budget_lkr: plan.budget_lkr,
+          interests: plan.interests,
+          travel_mode: plan.travel_mode,
+          travellers: plan.travellers,
+          estimated_total_lkr: plan.estimated_total_lkr,
+          stops: plan.stops,
+        },
+        token
+      );
+      onSavePlanDirect?.(saved);
+    } catch (err) {
+      if (isSessionInvalidationError(err)) {
+        await auth?.handleUnauthorized?.('Your session expired. Please sign in to save your plan.');
+        setIsLoginModalVisible(true);
+        return;
+      }
+      setSaveError(err?.message || 'Unable to save this plan right now.');
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -50,217 +153,242 @@ export default function PlanMyDaySummaryScreen({
     }
   };
 
-  const handleCloseLoginModal = () => {
-    setIsLoginModalVisible(false);
-  };
+  const stops = Array.isArray(plan?.stops) ? plan.stops : [];
+  const travellersCount = Number(plan?.travellers || preferences?.travellers || 2);
+  const interestsList = Array.isArray(plan?.interests)
+    ? plan.interests
+    : preferences?.interests || ['Nature'];
 
   return (
     <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor="#FAF9F6" />
+      <StatusBar barStyle="dark-content" backgroundColor={COLORS.background} />
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        
-        {/* Top Header */}
         <View style={styles.header}>
-          <TouchableOpacity 
-            style={styles.backButton} 
-            activeOpacity={0.7}
-            onPress={handleBack}
-          >
-            <Ionicons name="arrow-back" size={18} color="#2D3748" />
+          <TouchableOpacity style={styles.backButton} activeOpacity={0.7} onPress={handleBack}>
+            <Ionicons name="arrow-back" size={18} color={COLORS.primaryDark} />
           </TouchableOpacity>
           <View style={styles.headerTextContainer}>
-            <Text style={styles.headerTitle}>Your perfect day</Text>
-            <Text style={styles.headerSubtitle}>Full Day · Nature + Food</Text>
+            <Text style={styles.headerTitle}>Your curated day</Text>
+            <Text style={styles.headerSubtitle}>
+              {plan?.duration || preferences?.duration || 'Full Day'} · {interestsList.join(' + ')}
+            </Text>
           </View>
         </View>
 
-        {/* Hero Card with Weather */}
-        <View style={styles.heroCard}>
-          <View style={styles.heroHeader}>
-            <Text style={styles.heroTag}>YOUR PLAN</Text>
-            <View style={styles.tempContainer}>
-              <Text style={styles.tempText}>24</Text>
-              <Text style={styles.degreeSymbol}>°</Text>
-            </View>
+        {loading ? (
+          <View style={styles.centerBox}>
+            <ActivityIndicator size="large" color={COLORS.primary} />
+            <Text style={styles.loadingText}>Building your personalized Haputale itinerary...</Text>
           </View>
-          <Text style={styles.heroTitle}>Haputale discovery</Text>
-          <Text style={styles.heroDetails}>2 stops · Tuk-Tuk · 2 people</Text>
-        </View>
-
-        {/* Timeline Itinerary Section */}
-        <View style={styles.timelineContainer}>
-          
-          {/* Timeline Item 1: Lipton's Seat (Updated Working Image) */}
-          <View style={styles.timelineRow}>
-            <View style={styles.timeColumn}>
-              <Text style={styles.timeText}>8:30 AM</Text>
-              <View style={styles.badgeNumberCircle}>
-                <Text style={styles.badgeNumberText}>1</Text>
-              </View>
-              <View style={styles.dashedLine} />
-            </View>
-
-            <View style={styles.stopCard}>
-              <Image
-                source={{ uri: 'https://images.unsplash.com/photo-1544735716-392fe2489ffa?q=80&w=600&auto=format&fit=crop' }}
-                style={styles.stopImage}
-                resizeMode="cover"
-              />
-              <View style={styles.stopInfo}>
-                <Text style={styles.stopCategory}>Nature · approx. 31 min</Text>
-                <Text style={styles.stopTitle}>Lipton's Seat</Text>
-                <View style={styles.costRow}>
-                  <Ionicons name="map-outline" size={14} color="#718096" />
-                  <Text style={styles.costText}>Demo estimate · LKR 1,500</Text>
+        ) : error ? (
+          <View style={styles.errorBox}>
+            <Ionicons name="alert-circle-outline" size={28} color={COLORS.danger} />
+            <Text style={styles.errorText}>{error}</Text>
+            <TouchableOpacity style={styles.retryBtn} onPress={loadGeneratedPlan}>
+              <Text style={styles.retryBtnText}>Try Again</Text>
+            </TouchableOpacity>
+          </View>
+        ) : plan ? (
+          <>
+            <View style={styles.heroCard}>
+              <View style={styles.heroHeader}>
+                <Text style={styles.heroTag}>{savedPlan ? 'SAVED ITINERARY' : 'YOUR PERSONALISED PLAN'}</Text>
+                <View style={styles.stopCountPill}>
+                  <Text style={styles.stopCountText}>
+                    {stops.length} {stops.length === 1 ? 'stop' : 'stops'}
+                  </Text>
                 </View>
               </View>
+              <Text style={styles.heroTitle}>{plan.title || 'Haputale Highland Discovery'}</Text>
+              <Text style={styles.heroDetails}>
+                {plan.travel_mode} · {travellersCount} {travellersCount === 1 ? 'person' : 'people'} · Est.{' '}
+                {formatLkr(plan.estimated_total_lkr)}
+              </Text>
             </View>
-          </View>
 
-          {/* Timeline Item 2: Bambarakanda Falls */}
-          <View style={styles.timelineRow}>
-            <View style={styles.timeColumn}>
-              <Text style={styles.timeText}>10:30 AM</Text>
-              <View style={styles.badgeNumberCircle}>
-                <Text style={styles.badgeNumberText}>2</Text>
+            {/* Real Timeline Itinerary */}
+            <View style={styles.timelineContainer}>
+              {stops.map((stop, idx) => {
+                const isLast = idx === stops.length - 1;
+                const imgSource =
+                  stop.image_url && /^https?:\/\//i.test(stop.image_url)
+                    ? { uri: stop.image_url }
+                    : resolveDestinationImage({ name: stop.name, image_url: stop.image_url });
+
+                return (
+                  <View key={`${stop.name}-${idx}`} style={styles.timelineRow}>
+                    <View style={styles.timeColumn}>
+                      <Text style={styles.timeText}>{stop.time}</Text>
+                      <View style={styles.badgeNumberCircle}>
+                        <Text style={styles.badgeNumberText}>{idx + 1}</Text>
+                      </View>
+                      {!isLast && <View style={styles.dashedLine} />}
+                    </View>
+
+                    <View style={styles.stopCard}>
+                      <Image source={imgSource} style={styles.stopImage} resizeMode="cover" />
+                      <View style={styles.stopInfo}>
+                        <Text style={styles.stopCategory}>
+                          {stop.category}
+                          {stop.travel_minutes ? ` · ~${stop.travel_minutes} min travel` : ''}
+                        </Text>
+                        <Text style={styles.stopTitle}>{stop.name}</Text>
+                        {stop.description ? (
+                          <Text style={styles.stopDesc} numberOfLines={2}>
+                            {stop.description}
+                          </Text>
+                        ) : null}
+                        <View style={styles.costRow}>
+                          <Ionicons name="wallet-outline" size={13} color={COLORS.primary} />
+                          <Text style={styles.costText}>
+                            Est. {formatLkr(stop.estimated_cost_lkr)}
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+
+            {/* Interactive Route Preview */}
+            <View style={styles.routeCard}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.routeHeading}>Highland Route Map</Text>
+                <Text style={styles.routeSub}>Open multi-stop directions from TENZAL Resort</Text>
+              </View>
+              <TouchableOpacity
+                style={styles.routeButton}
+                activeOpacity={0.8}
+                onPress={handleOpenRoutePreview}
+              >
+                <Ionicons name="map-outline" size={16} color={COLORS.primaryDark} />
+                <Text style={styles.routeButtonText}>Preview Route</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Budget & Plan Basis Summary */}
+            <View style={styles.infoCard}>
+              <View style={styles.infoRow}>
+                <Text style={styles.infoLabel}>Your budget target</Text>
+                <Text style={styles.infoValue}>{formatLkr(plan.budget_lkr)}</Text>
+              </View>
+              <View style={[styles.infoRow, { marginTop: 8 }]}>
+                <Text style={styles.infoLabel}>Estimated plan total</Text>
+                <Text style={[styles.infoValue, { color: COLORS.primary }]}>
+                  {formatLkr(plan.estimated_total_lkr)}
+                </Text>
+              </View>
+              <View style={[styles.infoRow, { marginTop: 8 }]}>
+                <Text style={styles.infoLabel}>Travel & group</Text>
+                <Text style={styles.infoValue}>
+                  {plan.travel_mode} · {travellersCount} {travellersCount === 1 ? 'person' : 'people'}
+                </Text>
               </View>
             </View>
 
-            <View style={styles.stopCard}>
-              <Image
-                source={{ uri: 'https://images.unsplash.com/photo-1432405972618-c60b0225b8f9?q=80&w=600&auto=format&fit=crop' }}
-                style={styles.stopImage}
-                resizeMode="cover"
-              />
-              <View style={styles.stopInfo}>
-                <Text style={styles.stopCategory}>Nature · approx. 37 min</Text>
-                <Text style={styles.stopTitle}>Bambarakanda Falls</Text>
-                <View style={styles.costRow}>
-                  <Ionicons name="map-outline" size={14} color="#718096" />
-                  <Text style={styles.costText}>Demo estimate · LKR 2,000</Text>
-                </View>
+            {saveError ? (
+              <View style={styles.saveErrorBox}>
+                <Ionicons name="alert-circle-outline" size={16} color={COLORS.danger} />
+                <Text style={styles.saveErrorText}>{saveError}</Text>
               </View>
+            ) : null}
+
+            <View style={styles.actionRow}>
+              <TouchableOpacity style={styles.secondaryButton} activeOpacity={0.75} onPress={onEdit}>
+                <Text style={styles.secondaryButtonText}>Edit Preferences</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.secondaryButton}
+                activeOpacity={0.75}
+                onPress={loadGeneratedPlan}
+              >
+                <Text style={styles.secondaryButtonText}>Regenerate Plan</Text>
+              </TouchableOpacity>
             </View>
-          </View>
 
-        </View>
+            <View style={styles.actionRow}>
+              <TouchableOpacity
+                style={[styles.primaryButton, isSaving && { opacity: 0.7 }]}
+                activeOpacity={0.85}
+                disabled={isSaving}
+                onPress={handleSavePlanPress}
+              >
+                {isSaving ? (
+                  <ActivityIndicator size="small" color={COLORS.white} />
+                ) : (
+                  <Text style={styles.primaryButtonText}>{savedPlan ? 'Save a Copy' : 'Save Plan'}</Text>
+                )}
+              </TouchableOpacity>
 
-        {/* Route Preview Box */}
-        <View style={styles.routeCard}>
-          <TouchableOpacity style={styles.routeButton} activeOpacity={0.8}>
-            <Ionicons name="map-outline" size={18} color="#2D3748" />
-            <Text style={styles.routeButtonText}>Day route preview</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Budget & Plan Info Box */}
-        <View style={styles.infoCard}>
-          <View style={styles.infoRow}>
-            <Text style={styles.infoLabel}>Budget target</Text>
-            <Text style={styles.infoValue}>Within LKR 25,000</Text>
-          </View>
-          <View style={[styles.infoRow, { marginTop: 8 }]}>
-            <Text style={styles.infoLabel}>Plan basis</Text>
-            <Text style={styles.infoValue}>Tuk-Tuk · 2 people</Text>
-          </View>
-        </View>
-
-        {/* Action Buttons Row 1 */}
-        <View style={styles.actionRow}>
-          <TouchableOpacity 
-            style={styles.secondaryButton} 
-            activeOpacity={0.7}
-            onPress={onEdit}
-          >
-            <Text style={styles.secondaryButtonText}>Edit Preferences</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity 
-            style={styles.secondaryButton} 
-            activeOpacity={0.7}
-            onPress={onRegenerate}
-          >
-            <Text style={styles.secondaryButtonText}>Regenerate Plan</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Action Buttons Row 2 */}
-        <View style={styles.actionRow}>
-          <TouchableOpacity 
-            style={styles.primaryButton} 
-            activeOpacity={0.85}
-            onPress={handleSavePlanPress}
-          >
-            <Text style={styles.primaryButtonText}>Save Plan</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity 
-            style={styles.textLinkButton} 
-            activeOpacity={0.7}
-            onPress={handleViewSavedPlansPress}
-          >
-            <Text style={styles.textLinkText}>View Saved Plans</Text>
-          </TouchableOpacity>
-        </View>
-
+              <TouchableOpacity
+                style={styles.textLinkButton}
+                activeOpacity={0.7}
+                onPress={handleViewSavedPlansPress}
+              >
+                <Text style={styles.textLinkText}>View Saved Plans</Text>
+              </TouchableOpacity>
+            </View>
+          </>
+        ) : null}
       </ScrollView>
 
-      {/* Login Bottom Sheet Modal Prompt */}
+      {/* Sign In Bottom Sheet Prompt */}
       <Modal
         visible={isLoginModalVisible}
-        transparent={true}
+        transparent
         animationType="slide"
-        onRequestClose={handleCloseLoginModal}
+        onRequestClose={() => setIsLoginModalVisible(false)}
       >
         <View style={styles.modalOverlay}>
-          <TouchableOpacity 
-            style={styles.modalBackdropTap} 
-            activeOpacity={1} 
-            onPress={handleCloseLoginModal} 
+          <TouchableOpacity
+            style={styles.modalBackdropTap}
+            activeOpacity={1}
+            onPress={() => setIsLoginModalVisible(false)}
           />
           <View style={styles.modalContent}>
             <View style={styles.modalDragHandle} />
-
             <View style={styles.lockIconContainer}>
-              <Ionicons name="lock-closed-outline" size={24} color="#357285" />
+              <Ionicons name="lock-closed-outline" size={24} color={COLORS.primary} />
             </View>
+            <Text style={styles.modalTitle}>Sign in to Save Your Plan</Text>
+            <Text style={styles.modalSubtitle}>
+              Save your personalized Haputale itinerary to access it anytime from your profile.
+            </Text>
 
-            <Text style={styles.modalTitle}>Login to Continue</Text>
-            <Text style={styles.modalSubtitle}>Sign in to save this itinerary to your plans.</Text>
-
-            <TouchableOpacity 
-              style={styles.modalPrimaryBtn} 
+            <TouchableOpacity
+              style={styles.modalPrimaryBtn}
               activeOpacity={0.85}
               onPress={() => {
-                handleCloseLoginModal();
-                if (onLogin) onLogin();
+                setIsLoginModalVisible(false);
+                onLogin?.();
               }}
             >
-              <Text style={styles.modalPrimaryBtnText}>Login</Text>
+              <Text style={styles.modalPrimaryBtnText}>Sign In</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity 
-              style={styles.modalSecondaryBtn} 
+            <TouchableOpacity
+              style={styles.modalSecondaryBtn}
               activeOpacity={0.7}
               onPress={() => {
-                handleCloseLoginModal();
-                if (onCreateAccount) onCreateAccount();
+                setIsLoginModalVisible(false);
+                onCreateAccount?.();
               }}
             >
               <Text style={styles.modalSecondaryBtnText}>Create Account</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity 
-              style={styles.modalNotNowBtn} 
+            <TouchableOpacity
+              style={styles.modalNotNowBtn}
               activeOpacity={0.7}
-              onPress={handleCloseLoginModal}
+              onPress={() => setIsLoginModalVisible(false)}
             >
               <Text style={styles.modalNotNowText}>Not Now</Text>
             </TouchableOpacity>
           </View>
         </View>
       </Modal>
-
     </SafeAreaView>
   );
 }
@@ -268,12 +396,12 @@ export default function PlanMyDaySummaryScreen({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#FAF9F6',
+    backgroundColor: COLORS.background,
     paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight : 0,
   },
   scrollContent: {
     paddingHorizontal: 20,
-    paddingTop: 10,
+    paddingTop: 12,
     paddingBottom: 40,
   },
   header: {
@@ -285,103 +413,132 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: COLORS.surface,
     justifyContent: 'center',
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: COLORS.border,
     marginRight: 15,
   },
   headerTextContainer: {
     flex: 1,
   },
   headerTitle: {
-    fontSize: 24,
+    fontSize: 23,
     fontWeight: '700',
-    color: '#1A365D',
-    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
+    color: COLORS.primaryDark,
+    fontFamily: SERIF_FONT,
   },
   headerSubtitle: {
-    fontSize: 13,
-    color: '#718096',
+    fontSize: 12.5,
+    color: COLORS.textSecondary,
     marginTop: 2,
   },
+  centerBox: {
+    paddingVertical: 56,
+    alignItems: 'center',
+  },
+  loadingText: {
+    marginTop: 14,
+    fontSize: 13.5,
+    color: COLORS.textSecondary,
+  },
+  errorBox: {
+    backgroundColor: '#FFF5F5',
+    borderWidth: 1,
+    borderColor: '#FEB2B2',
+    borderRadius: 16,
+    padding: 20,
+    alignItems: 'center',
+  },
+  errorText: {
+    color: COLORS.danger,
+    fontSize: 13,
+    textAlign: 'center',
+    marginVertical: 10,
+  },
+  retryBtn: {
+    backgroundColor: COLORS.primary,
+    paddingHorizontal: 18,
+    paddingVertical: 9,
+    borderRadius: 10,
+  },
+  retryBtnText: {
+    color: COLORS.white,
+    fontWeight: '700',
+    fontSize: 13,
+  },
   heroCard: {
-    backgroundColor: '#357285',
+    backgroundColor: COLORS.primary,
     borderRadius: 20,
     padding: 22,
-    marginBottom: 24,
+    marginBottom: 22,
   },
   heroHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'flex-start',
+    alignItems: 'center',
   },
   heroTag: {
-    color: 'rgba(255, 255, 255, 0.8)',
+    color: 'rgba(255, 255, 255, 0.85)',
+    fontSize: 10.5,
+    fontWeight: '700',
+    letterSpacing: 1.4,
+  },
+  stopCountPill: {
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  stopCountText: {
+    color: COLORS.white,
     fontSize: 11,
     fontWeight: '700',
-    letterSpacing: 1.2,
-  },
-  tempContainer: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-  },
-  tempText: {
-    color: '#FFFFFF',
-    fontSize: 26,
-    fontWeight: '400',
-    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
-  },
-  degreeSymbol: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    marginTop: 2,
   },
   heroTitle: {
-    color: '#FFFFFF',
-    fontSize: 26,
-    fontWeight: '600',
-    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
+    color: COLORS.white,
+    fontSize: 24,
+    fontWeight: '700',
+    fontFamily: SERIF_FONT,
     marginTop: 10,
   },
   heroDetails: {
-    color: 'rgba(255, 255, 255, 0.85)',
+    color: 'rgba(255, 255, 255, 0.9)',
     fontSize: 13,
     marginTop: 6,
   },
   timelineContainer: {
-    marginBottom: 20,
+    marginBottom: 18,
   },
   timelineRow: {
     flexDirection: 'row',
     marginBottom: 16,
   },
   timeColumn: {
-    width: 70,
+    width: 68,
     alignItems: 'center',
     paddingTop: 4,
     position: 'relative',
   },
   timeText: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '700',
-    color: '#2D3748',
+    color: COLORS.text,
     marginBottom: 8,
   },
   badgeNumberCircle: {
     width: 24,
     height: 24,
     borderRadius: 12,
-    backgroundColor: '#F7D6C8',
+    backgroundColor: '#F3DFD2',
     justifyContent: 'center',
     alignItems: 'center',
   },
   badgeNumberText: {
     fontSize: 12,
-    fontStyle: 'italic',
-    fontWeight: 'bold',
-    color: '#A05A42',
+    fontWeight: '700',
+    color: '#8A4E38',
   },
   dashedLine: {
     position: 'absolute',
@@ -394,75 +551,94 @@ const styles = StyleSheet.create({
   },
   stopCard: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 18,
+    backgroundColor: COLORS.surface,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: COLORS.border,
     padding: 12,
     flexDirection: 'row',
     alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 5,
-    elevation: 2,
   },
   stopImage: {
-    width: 80,
-    height: 80,
+    width: 74,
+    height: 74,
     borderRadius: 12,
-    marginRight: 14,
+    marginRight: 12,
+    backgroundColor: COLORS.surfaceAlt,
   },
   stopInfo: {
     flex: 1,
   },
   stopCategory: {
-    fontSize: 11,
-    color: '#A0AEC0',
-    marginBottom: 4,
+    fontSize: 10.5,
+    color: COLORS.textMuted,
+    fontWeight: '600',
+    marginBottom: 3,
   },
   stopTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: '#1A365D',
-    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
+    fontSize: 16,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
+    fontFamily: SERIF_FONT,
+    marginBottom: 4,
+  },
+  stopDesc: {
+    fontSize: 11.5,
+    color: COLORS.textSecondary,
+    lineHeight: 16,
     marginBottom: 6,
   },
   costRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 4,
   },
   costText: {
-    fontSize: 11,
-    color: '#718096',
-    marginLeft: 4,
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: COLORS.primary,
   },
   routeCard: {
-    height: 110,
-    backgroundColor: '#E4F0F5',
-    borderRadius: 18,
-    justifyContent: 'center',
-    paddingHorizontal: 16,
-    marginBottom: 20,
+    backgroundColor: COLORS.primarySoft,
+    borderRadius: 16,
+    padding: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    marginBottom: 16,
+  },
+  routeHeading: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
+  },
+  routeSub: {
+    fontSize: 11.5,
+    color: COLORS.textSecondary,
+    marginTop: 2,
   },
   routeButton: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: COLORS.surface,
     paddingVertical: 10,
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     borderRadius: 10,
     flexDirection: 'row',
     alignItems: 'center',
-    alignSelf: 'flex-start',
+    gap: 6,
   },
   routeButtonText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#2D3748',
-    marginLeft: 6,
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
   },
   infoCard: {
-    backgroundColor: '#F7EFE5',
+    backgroundColor: COLORS.surfaceAlt,
     borderRadius: 14,
+    borderWidth: 1,
+    borderColor: COLORS.border,
     padding: 16,
-    marginBottom: 24,
+    marginBottom: 18,
   },
   infoRow: {
     flexDirection: 'row',
@@ -471,12 +647,28 @@ const styles = StyleSheet.create({
   },
   infoLabel: {
     fontSize: 13,
-    color: '#718096',
+    color: COLORS.textSecondary,
   },
   infoValue: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#2D3748',
+    color: COLORS.text,
+  },
+  saveErrorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FFF5F5',
+    borderWidth: 1,
+    borderColor: '#FEB2B2',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 14,
+  },
+  saveErrorText: {
+    flex: 1,
+    color: COLORS.danger,
+    fontSize: 12.5,
   },
   actionRow: {
     flexDirection: 'row',
@@ -486,29 +678,29 @@ const styles = StyleSheet.create({
   },
   secondaryButton: {
     flex: 0.48,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: COLORS.surface,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: COLORS.border,
     borderRadius: 12,
     paddingVertical: 14,
     alignItems: 'center',
   },
   secondaryButtonText: {
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '600',
-    color: '#2D3748',
+    color: COLORS.text,
   },
   primaryButton: {
     flex: 0.48,
-    backgroundColor: '#357285',
+    backgroundColor: COLORS.primary,
     borderRadius: 12,
     paddingVertical: 14,
     alignItems: 'center',
   },
   primaryButtonText: {
     fontSize: 14,
-    fontWeight: '600',
-    color: '#FFFFFF',
+    fontWeight: '700',
+    color: COLORS.white,
   },
   textLinkButton: {
     flex: 0.48,
@@ -516,9 +708,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   textLinkText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#357285',
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: COLORS.primary,
   },
   modalOverlay: {
     flex: 1,
@@ -529,7 +721,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   modalContent: {
-    backgroundColor: '#FAF9F6',
+    backgroundColor: COLORS.background,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     paddingHorizontal: 24,
@@ -548,7 +740,7 @@ const styles = StyleSheet.create({
     width: 54,
     height: 54,
     borderRadius: 27,
-    backgroundColor: '#E2F1F5',
+    backgroundColor: COLORS.primarySoft,
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: 16,
@@ -556,51 +748,51 @@ const styles = StyleSheet.create({
   modalTitle: {
     fontSize: 22,
     fontWeight: '700',
-    color: '#1A365D',
-    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
+    color: COLORS.primaryDark,
+    fontFamily: SERIF_FONT,
     marginBottom: 6,
     textAlign: 'center',
   },
   modalSubtitle: {
     fontSize: 13,
-    color: '#718096',
+    color: COLORS.textSecondary,
     textAlign: 'center',
-    marginBottom: 24,
+    marginBottom: 22,
   },
   modalPrimaryBtn: {
     width: '100%',
-    backgroundColor: '#357285',
+    backgroundColor: COLORS.primary,
     borderRadius: 14,
     paddingVertical: 15,
     alignItems: 'center',
     marginBottom: 12,
   },
   modalPrimaryBtnText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '600',
+    color: COLORS.white,
+    fontSize: 15,
+    fontWeight: '700',
   },
   modalSecondaryBtn: {
     width: '100%',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: COLORS.surface,
     borderWidth: 1,
-    borderColor: '#357285',
+    borderColor: COLORS.primary,
     borderRadius: 14,
     paddingVertical: 15,
     alignItems: 'center',
-    marginBottom: 16,
+    marginBottom: 14,
   },
   modalSecondaryBtnText: {
-    color: '#357285',
-    fontSize: 16,
-    fontWeight: '600',
+    color: COLORS.primary,
+    fontSize: 15,
+    fontWeight: '700',
   },
   modalNotNowBtn: {
     paddingVertical: 6,
   },
   modalNotNowText: {
-    color: '#718096',
+    color: COLORS.textSecondary,
     fontSize: 13,
-    fontWeight: '500',
+    fontWeight: '600',
   },
 });

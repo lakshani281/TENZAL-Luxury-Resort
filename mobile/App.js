@@ -1,14 +1,24 @@
-import React, { useState } from 'react';
-import { View, StyleSheet } from 'react-native';
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  View,
+  Text,
+  ActivityIndicator,
+  StyleSheet,
+  BackHandler,
+} from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { COLORS, SERIF_FONT } from './theme/tokens';
 import HomeScreen from './screens/HomeScreen';
 import RoomsScreen from './screens/RoomsScreen';
 import RoomDetailsScreen from './screens/RoomDetailsScreen';
 import RoomBookingScreen from './screens/RoomBookingScreen';
 import BookingConfirmationScreen from './screens/BookingConfirmationScreen';
+import MyBookingsScreen from './screens/MyBookingsScreen';
 import ProfileScreen from './screens/ProfileScreen';
+import AboutUsScreen from './screens/AboutUsScreen';
 import DestinationListScreen from './screens/DestinationListScreen';
 import DestinationDetailsScreen from './screens/DestinationDetailsScreen';
 import FoodMenuScreen from './screens/FoodMenuScreen';
@@ -21,15 +31,27 @@ import PlanMyDayTravellersScreen from './screens/PlanMyDayTravellersScreen';
 import PlanMyDaySummaryScreen from './screens/PlanMyDaySummaryScreen';
 import LoginScreen from './screens/LoginScreen';
 import CreateAccountScreen from './screens/CreateAccountScreen';
+import ForgotPasswordScreen from './screens/ForgotPasswordScreen';
+import ResetPasswordScreen from './screens/ResetPasswordScreen';
 import PlanSavedScreen from './screens/PlanSavedScreen';
 import SavedPlansScreen from './screens/SavedPlansScreen';
 
 const MAIN_TABS = new Set(['Home', 'Rooms', 'Explore', 'Plan', 'Profile']);
 
+const DEFAULT_PLAN_PREFERENCES = {
+  duration: 'Full Day',
+  custom_hours: null,
+  budget_lkr: 25000,
+  interests: ['Nature', 'Food'],
+  travel_mode: 'Tuk-Tuk',
+  travellers: 2,
+};
+
 function AppContent() {
   const {
     user: authUser,
     isAuthenticated: isLoggedIn,
+    isRestoring,
     authNotice,
     clearAuthNotice,
     login: loginGuest,
@@ -37,34 +59,77 @@ function AppContent() {
     logout: logoutGuest,
   } = useAuth();
 
-  const [currentScreen, setCurrentScreen] = useState('Home');
+  const [screenStack, setScreenStack] = useState(['Home']);
+  const currentScreen = screenStack[screenStack.length - 1] || 'Home';
+
   const [selectedDestination, setSelectedDestination] = useState(null);
   const [selectedRoom, setSelectedRoom] = useState(null);
   const [confirmedBooking, setConfirmedBooking] = useState(null);
   const [authReturnScreen, setAuthReturnScreen] = useState('Profile');
+  const [planPreferences, setPlanPreferences] = useState(DEFAULT_PLAN_PREFERENCES);
+  const [selectedSavedPlan, setSelectedSavedPlan] = useState(null);
 
-  const navigateTo = (screenName) => {
-    if (screenName !== 'DestinationDetails') {
+  const navigateTo = useCallback((screenName, { replace = false } = {}) => {
+    const target = screenName || 'Home';
+    if (target !== 'DestinationDetails' && target !== 'Explore') {
       setSelectedDestination(null);
     }
-    setCurrentScreen(screenName || 'Home');
-  };
+    setScreenStack((prev) => {
+      if (MAIN_TABS.has(target)) {
+        return target === 'Home' ? ['Home'] : ['Home', target];
+      }
+      if (replace) {
+        return [...prev.slice(0, -1), target];
+      }
+      if (prev[prev.length - 1] === target) {
+        return prev;
+      }
+      return [...prev, target];
+    });
+  }, []);
 
-  const handleTabPress = (tabName) => {
-    if (MAIN_TABS.has(tabName)) {
-      navigateTo(tabName);
+  const goBack = useCallback(() => {
+    if (currentScreen === 'Explore' && selectedDestination) {
+      setSelectedDestination(null);
+      return true;
     }
-  };
+    if (screenStack.length > 1) {
+      setScreenStack((prev) => prev.slice(0, -1));
+      return true;
+    }
+    return false;
+  }, [currentScreen, selectedDestination, screenStack.length]);
 
-  const openAuthScreen = (targetScreen, returnTo) => {
-    setAuthReturnScreen(returnTo || currentScreen || 'Profile');
-    navigateTo(targetScreen);
-  };
+  // Handle Android hardware back button
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      return goBack();
+    });
+    return () => subscription.remove();
+  }, [goBack]);
+
+  const handleTabPress = useCallback(
+    (tabName) => {
+      if (MAIN_TABS.has(tabName)) {
+        setSelectedDestination(null);
+        navigateTo(tabName);
+      }
+    },
+    [navigateTo]
+  );
+
+  const openAuthScreen = useCallback(
+    (targetScreen, returnTo) => {
+      setAuthReturnScreen(returnTo || currentScreen || 'Profile');
+      navigateTo(targetScreen);
+    },
+    [currentScreen, navigateTo]
+  );
 
   const handleSignIn = async ({ email, password }) => {
     await loginGuest({ email, password });
     clearAuthNotice();
-    navigateTo(authReturnScreen === 'Summary' ? 'PlanSaved' : authReturnScreen || 'Profile');
+    navigateTo(authReturnScreen || 'Profile', { replace: true });
   };
 
   const handleSignUp = async ({ fullName, email, phoneNumber, password }) => {
@@ -75,7 +140,7 @@ function AppContent() {
       password,
     });
     clearAuthNotice();
-    navigateTo(authReturnScreen === 'Summary' ? 'PlanSaved' : authReturnScreen || 'Profile');
+    navigateTo(authReturnScreen || 'Profile', { replace: true });
   };
 
   const handleSignOut = async () => {
@@ -85,8 +150,22 @@ function AppContent() {
 
   const navigationProp = {
     navigate: (screenName) => navigateTo(screenName),
-    goBack: () => navigateTo('Home'),
+    goBack: () => {
+      if (!goBack()) navigateTo('Home');
+    },
   };
+
+  // Prevent cold-boot unauthenticated flash while SecureStore / /auth/me resolves
+  if (isRestoring) {
+    return (
+      <View style={styles.splashContainer}>
+        <StatusBar style="dark" />
+        <Text style={styles.splashBrand}>TENZAL</Text>
+        <Text style={styles.splashSub}>LUXURY RESORT · HAPUTALE</Text>
+        <ActivityIndicator size="large" color={COLORS.primary} style={{ marginTop: 22 }} />
+      </View>
+    );
+  }
 
   const renderScreen = () => {
     // Food Ordering Flow
@@ -94,7 +173,21 @@ function AppContent() {
       return (
         <FoodMenuScreen
           navigation={navigationProp}
-          onBack={() => navigateTo('Home')}
+          onBack={() => {
+            if (!goBack()) navigateTo('Home');
+          }}
+          onOpenRooms={() => navigateTo('Rooms')}
+        />
+      );
+    }
+
+    // About Resort
+    if (currentScreen === 'AboutUs') {
+      return (
+        <AboutUsScreen
+          onBack={() => {
+            if (!goBack()) navigateTo('Home');
+          }}
         />
       );
     }
@@ -117,6 +210,19 @@ function AppContent() {
       );
     }
 
+    // My Bookings Flow
+    if (currentScreen === 'MyBookings') {
+      return (
+        <MyBookingsScreen
+          onBack={() => {
+            if (!goBack()) navigateTo('Profile');
+          }}
+          onBrowseRooms={() => navigateTo('Rooms')}
+          onRequireLogin={() => openAuthScreen('Login', 'MyBookings')}
+        />
+      );
+    }
+
     // Room Booking Flow
     if (currentScreen === 'BookingConfirmation') {
       return (
@@ -124,6 +230,7 @@ function AppContent() {
           booking={confirmedBooking}
           onReturnHome={() => navigateTo('Home')}
           onBrowseRooms={() => navigateTo('Rooms')}
+          onViewMyBookings={() => navigateTo('MyBookings')}
         />
       );
     }
@@ -137,7 +244,7 @@ function AppContent() {
           onRequireLogin={() => openAuthScreen('Login', 'RoomBooking')}
           onBookingConfirmed={(booking) => {
             setConfirmedBooking(booking);
-            navigateTo('BookingConfirmation');
+            navigateTo('BookingConfirmation', { replace: true });
           }}
         />
       );
@@ -185,6 +292,13 @@ function AppContent() {
           onSignIn={() => openAuthScreen('Login', 'Profile')}
           onCreateAccount={() => openAuthScreen('CreateAccount', 'Profile')}
           onSignOut={handleSignOut}
+          onOpenMyBookings={() => {
+            if (isLoggedIn) {
+              navigateTo('MyBookings');
+            } else {
+              openAuthScreen('Login', 'MyBookings');
+            }
+          }}
           onOpenSavedPlans={() => {
             if (isLoggedIn) {
               navigateTo('SavedPlans');
@@ -193,18 +307,37 @@ function AppContent() {
             }
           }}
           onOpenFoodMenu={() => navigateTo('FoodMenu')}
+          onOpenAbout={() => navigateTo('AboutUs')}
         />
       );
     }
 
-    // Authentication Flow
+    // Authentication & Recovery Flows
+    if (currentScreen === 'ForgotPassword') {
+      return (
+        <ForgotPasswordScreen
+          onBack={() => navigateTo('Login', { replace: true })}
+          onOpenResetPassword={() => navigateTo('ResetPassword')}
+        />
+      );
+    }
+
+    if (currentScreen === 'ResetPassword') {
+      return (
+        <ResetPasswordScreen
+          onBack={() => navigateTo('ForgotPassword', { replace: true })}
+          onResetSuccess={() => navigateTo('Login', { replace: true })}
+        />
+      );
+    }
+
     if (currentScreen === 'CreateAccount') {
       return (
         <CreateAccountScreen
           navigation={navigationProp}
           onBack={() => navigateTo(authReturnScreen || 'Home')}
           onSignUp={handleSignUp}
-          onSignInLink={() => navigateTo('Login')}
+          onSignInLink={() => navigateTo('Login', { replace: true })}
         />
       );
     }
@@ -219,22 +352,29 @@ function AppContent() {
             navigateTo(authReturnScreen || 'Home');
           }}
           onSignIn={handleSignIn}
-          onForgotPassword={() => {}}
-          onCreateAccount={() => navigateTo('CreateAccount')}
+          onForgotPassword={() => navigateTo('ForgotPassword')}
+          onCreateAccount={() => navigateTo('CreateAccount', { replace: true })}
         />
       );
     }
 
-    // Plan My Day Flow
+    // Plan My Day Flow (real shared wizard state)
     if (currentScreen === 'SavedPlans') {
       return (
         <SavedPlansScreen
-          navigation={{
-            goBack: () => navigateTo(isLoggedIn ? 'Profile' : 'Summary'),
-            navigate: (screenName) => navigateTo(screenName || 'Summary'),
+          navigation={navigationProp}
+          onBack={() => {
+            if (!goBack()) navigateTo(isLoggedIn ? 'Profile' : 'Plan');
           }}
-          onBack={() => navigateTo(isLoggedIn ? 'Profile' : 'Summary')}
-          onSelectPlan={() => navigateTo('Summary')}
+          onSelectPlan={(plan) => {
+            setSelectedSavedPlan(plan);
+            navigateTo('Summary');
+          }}
+          onCreatePlan={() => {
+            setSelectedSavedPlan(null);
+            navigateTo('Form');
+          }}
+          onRequireLogin={() => openAuthScreen('Login', 'SavedPlans')}
         />
       );
     }
@@ -243,7 +383,7 @@ function AppContent() {
       return (
         <PlanSavedScreen
           navigation={navigationProp}
-          onViewItinerary={() => navigateTo('SavedPlans')}
+          onViewItinerary={() => navigateTo('SavedPlans', { replace: true })}
           onBackToHome={() => navigateTo('Home')}
         />
       );
@@ -253,16 +393,27 @@ function AppContent() {
       return (
         <PlanMyDaySummaryScreen
           isLoggedIn={isLoggedIn}
-          navigation={{
-            goBack: () => navigateTo('Travellers'),
-            navigate: (screenName) => navigateTo(screenName || 'Home'),
+          preferences={planPreferences}
+          savedPlan={selectedSavedPlan}
+          navigation={navigationProp}
+          onBack={() => {
+            if (selectedSavedPlan) {
+              setSelectedSavedPlan(null);
+              navigateTo('SavedPlans');
+            } else {
+              navigateTo('Travellers');
+            }
           }}
-          onBack={() => navigateTo('Travellers')}
-          onEdit={() => navigateTo('Form')}
-          onRegenerate={() => navigateTo('Form')}
+          onEdit={() => {
+            setSelectedSavedPlan(null);
+            navigateTo('Form');
+          }}
           onLogin={() => openAuthScreen('Login', 'Summary')}
           onCreateAccount={() => openAuthScreen('CreateAccount', 'Summary')}
-          onSavePlanDirect={() => navigateTo('PlanSaved')}
+          onSavePlanDirect={() => {
+            setSelectedSavedPlan(null);
+            navigateTo('PlanSaved');
+          }}
           onViewSavedPlansDirect={() => navigateTo('SavedPlans')}
         />
       );
@@ -271,12 +422,14 @@ function AppContent() {
     if (currentScreen === 'Travellers') {
       return (
         <PlanMyDayTravellersScreen
-          navigation={{
-            goBack: () => navigateTo('Travel'),
-            navigate: (screenName) => navigateTo(screenName || 'Summary'),
-          }}
+          navigation={navigationProp}
+          initialTravellers={planPreferences.travellers}
           onBack={() => navigateTo('Travel')}
-          onNext={() => navigateTo('Summary')}
+          onNext={(travellers) => {
+            setPlanPreferences((prev) => ({ ...prev, travellers }));
+            setSelectedSavedPlan(null);
+            navigateTo('Summary');
+          }}
         />
       );
     }
@@ -284,12 +437,13 @@ function AppContent() {
     if (currentScreen === 'Travel') {
       return (
         <PlanMyDayTravelScreen
-          navigation={{
-            goBack: () => navigateTo('Interests'),
-            navigate: (screenName) => navigateTo(screenName || 'Travellers'),
-          }}
+          navigation={navigationProp}
+          initialTravelMode={planPreferences.travel_mode}
           onBack={() => navigateTo('Interests')}
-          onNext={() => navigateTo('Travellers')}
+          onNext={(travelMode) => {
+            setPlanPreferences((prev) => ({ ...prev, travel_mode: travelMode }));
+            navigateTo('Travellers');
+          }}
         />
       );
     }
@@ -297,12 +451,13 @@ function AppContent() {
     if (currentScreen === 'Interests') {
       return (
         <PlanMyDayInterestsScreen
-          navigation={{
-            goBack: () => navigateTo('Budget'),
-            navigate: (screenName) => navigateTo(screenName || 'Travel'),
-          }}
+          navigation={navigationProp}
+          initialInterests={planPreferences.interests}
           onBack={() => navigateTo('Budget')}
-          onNext={() => navigateTo('Travel')}
+          onNext={(interests) => {
+            setPlanPreferences((prev) => ({ ...prev, interests }));
+            navigateTo('Travel');
+          }}
         />
       );
     }
@@ -310,12 +465,13 @@ function AppContent() {
     if (currentScreen === 'Budget') {
       return (
         <PlanMyDayBudgetScreen
-          navigation={{
-            goBack: () => navigateTo('Form'),
-            navigate: (screenName) => navigateTo(screenName || 'Interests'),
-          }}
+          navigation={navigationProp}
+          initialBudget={planPreferences.budget_lkr}
           onBack={() => navigateTo('Form')}
-          onNext={() => navigateTo('Interests')}
+          onNext={(budgetLkr) => {
+            setPlanPreferences((prev) => ({ ...prev, budget_lkr: budgetLkr }));
+            navigateTo('Interests');
+          }}
         />
       );
     }
@@ -323,12 +479,14 @@ function AppContent() {
     if (currentScreen === 'Form') {
       return (
         <PlanMyDayFormScreen
-          navigation={{
-            goBack: () => navigateTo('Plan'),
-            navigate: (screenName) => navigateTo(screenName || 'Budget'),
-          }}
-          onNext={() => navigateTo('Budget')}
+          navigation={navigationProp}
+          initialDuration={planPreferences.duration}
+          initialCustomHours={planPreferences.custom_hours || 5}
           onBack={() => navigateTo('Plan')}
+          onNext={({ duration, custom_hours }) => {
+            setPlanPreferences((prev) => ({ ...prev, duration, custom_hours }));
+            navigateTo('Budget');
+          }}
         />
       );
     }
@@ -337,7 +495,10 @@ function AppContent() {
       return (
         <PlanMyDayHomeScreen
           navigation={navigationProp}
-          onNavigateToForm={() => navigateTo('Form')}
+          onNavigateToForm={() => {
+            setSelectedSavedPlan(null);
+            navigateTo('Form');
+          }}
           onBack={() => navigateTo('Home')}
           onTabPress={handleTabPress}
         />
@@ -354,6 +515,14 @@ function AppContent() {
         onOpenExplore={() => navigateTo('Explore')}
         onOpenPlan={() => navigateTo('Plan')}
         onOpenRooms={() => navigateTo('Rooms')}
+        onOpenMyBookings={() => {
+          if (isLoggedIn) {
+            navigateTo('MyBookings');
+          } else {
+            openAuthScreen('Login', 'MyBookings');
+          }
+        }}
+        onOpenAbout={() => navigateTo('AboutUs')}
         onOpenLogin={() => openAuthScreen('Login', 'Home')}
       />
     );
@@ -369,15 +538,38 @@ function AppContent() {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <AppContent />
-    </AuthProvider>
+    <SafeAreaProvider>
+      <AuthProvider>
+        <AppContent />
+      </AuthProvider>
+    </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#FAF9F4',
+    backgroundColor: COLORS.background,
+  },
+  splashContainer: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  splashBrand: {
+    fontFamily: SERIF_FONT,
+    fontSize: 32,
+    fontWeight: '700',
+    letterSpacing: 6,
+    color: COLORS.primaryDark,
+  },
+  splashSub: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    letterSpacing: 2.2,
+    color: COLORS.primary,
+    marginTop: 8,
   },
 });

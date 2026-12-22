@@ -27,7 +27,7 @@
 import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
-import { getBackendOrigin, DEFAULT_TIMEOUT_MS } from './foodApi';
+import { getBackendOrigin, DEFAULT_TIMEOUT_MS } from './apiConfig';
 
 // SecureStore requires keys containing only [A-Za-z0-9._-] (no '@' symbol)
 const SECURE_TOKEN_KEY = 'tenzal_auth_token';
@@ -552,6 +552,48 @@ export async function logout() {
   }
 }
 
+/**
+ * Request a password reset email via POST /api/auth/forgot-password.
+ */
+export async function forgotPassword(email) {
+  return authRequest('/api/auth/forgot-password', {
+    method: 'POST',
+    body: { email: String(email || '').trim().toLowerCase() },
+    handleAuthErrors: false,
+  });
+}
+
+/**
+ * Reset password using a single-use reset token via POST /api/auth/reset-password.
+ */
+export async function resetPassword({ token, newPassword, confirmPassword }) {
+  return authRequest('/api/auth/reset-password', {
+    method: 'POST',
+    body: {
+      token: String(token || '').trim(),
+      newPassword,
+      confirmPassword,
+    },
+    handleAuthErrors: false,
+  });
+}
+
+/**
+ * Resend verification email for authenticated user via POST /api/auth/resend-verification.
+ */
+export async function resendVerification(providedToken = null) {
+  const token = providedToken || (await getAuthToken());
+  if (!token) {
+    const err = new Error('Please sign in first.');
+    err.status = 401;
+    throw err;
+  }
+  return authRequest('/api/auth/resend-verification', {
+    method: 'POST',
+    token,
+  });
+}
+
 export default {
   getAuthToken,
   getAuthUser,
@@ -568,5 +610,8 @@ export default {
   getProfile,
   updateProfile,
   changePassword,
+  forgotPassword,
+  resetPassword,
+  resendVerification,
   logout,
 };

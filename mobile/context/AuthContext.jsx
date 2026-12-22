@@ -20,6 +20,9 @@ import {
   getProfile as getProfileApi,
   updateProfile as updateProfileApi,
   changePassword as changePasswordApi,
+  forgotPassword as forgotPasswordApi,
+  resetPassword as resetPasswordApi,
+  resendVerification as resendVerificationApi,
 } from '../services/authStorage';
 
 const AuthContext = createContext(null);
@@ -163,6 +166,18 @@ export function AuthProvider({ children }) {
     [token]
   );
 
+  const forgotPassword = useCallback(async (email) => {
+    return forgotPasswordApi(email);
+  }, []);
+
+  const resetPassword = useCallback(async (payload) => {
+    return resetPasswordApi(payload);
+  }, []);
+
+  const resendVerification = useCallback(async () => {
+    return resendVerificationApi(token);
+  }, [token]);
+
   const handleUnauthorized = useCallback(async (message = 'Your session has expired. Please sign in again.') => {
     await clearAuthSession();
     setToken(null);
@@ -187,6 +202,9 @@ export function AuthProvider({ children }) {
     refreshProfile,
     updateProfile,
     changePassword,
+    forgotPassword,
+    resetPassword,
+    resendVerification,
     handleUnauthorized,
   };
 

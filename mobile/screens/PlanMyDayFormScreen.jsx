@@ -4,6 +4,7 @@ import {
   Text,
   View,
   Image,
+  TextInput,
   TouchableOpacity,
   SafeAreaView,
   StatusBar,
@@ -11,41 +12,52 @@ import {
   Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { COLORS, SERIF_FONT } from '../theme/tokens';
 
-export default function PlanMyDayFormScreen({ navigation, onNext, onBack }) {
-  const [selectedTime, setSelectedTime] = useState('Full Day');
+const TIME_OPTIONS = ['3 Hours', '6 Hours', 'Full Day', 'Custom'];
 
-  const timeOptions = ['3 Hours', '6 Hours', 'Full Day', 'Custom'];
+export default function PlanMyDayFormScreen({
+  navigation,
+  initialDuration = 'Full Day',
+  initialCustomHours = 5,
+  onNext,
+  onBack,
+}) {
+  const [selectedTime, setSelectedTime] = useState(initialDuration || 'Full Day');
+  const [customHoursText, setCustomHoursText] = useState(String(initialCustomHours || 5));
+  const [error, setError] = useState('');
 
   const handleBack = () => {
-    if (onBack) {
-      onBack();
-    } else if (navigation && navigation.goBack) {
-      navigation.goBack();
-    }
+    if (onBack) onBack();
+    else if (navigation?.goBack) navigation.goBack();
   };
 
   const handleNext = () => {
+    setError('');
+    let customHours = null;
+    if (selectedTime === 'Custom') {
+      const parsed = parseInt(customHoursText, 10);
+      if (!Number.isInteger(parsed) || parsed < 2 || parsed > 14) {
+        setError('Please enter custom duration between 2 and 14 hours.');
+        return;
+      }
+      customHours = parsed;
+    }
+
     if (onNext) {
-      onNext();
-    } else if (navigation && navigation.navigate) {
+      onNext({ duration: selectedTime, custom_hours: customHours });
+    } else if (navigation?.navigate) {
       navigation.navigate('PlanMyDayBudget');
     }
   };
 
   return (
     <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor="#FAF9F6" />
+      <StatusBar barStyle="dark-content" backgroundColor={COLORS.background} />
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        
-        {/* Top Header */}
         <View style={styles.header}>
-          <TouchableOpacity 
-            style={styles.backButton} 
-            activeOpacity={0.7}
-            onPress={handleBack}
-          >
-            <Ionicons name="arrow-back" size={18} color="#2D3748" />
+          <TouchableOpacity style={styles.backButton} activeOpacity={0.7} onPress={handleBack}>
+            <Ionicons name="arrow-back" size={18} color={COLORS.primaryDark} />
           </TouchableOpacity>
           <View style={styles.headerTextContainer}>
             <Text style={styles.headerTitle}>Your day, your way</Text>
@@ -53,12 +65,10 @@ export default function PlanMyDayFormScreen({ navigation, onNext, onBack }) {
           </View>
         </View>
 
-        {/* Progress Bar */}
         <View style={styles.progressBarBackground}>
           <View style={styles.progressBarFill} />
         </View>
 
-        {/* Hero Image */}
         <View style={styles.imageContainer}>
           <Image
             source={{
@@ -69,33 +79,31 @@ export default function PlanMyDayFormScreen({ navigation, onNext, onBack }) {
           />
         </View>
 
-        {/* Section Heading */}
         <View style={styles.sectionContainer}>
           <Text style={styles.sectionCategory}>AVAILABLE TIME</Text>
           <Text style={styles.sectionTitle}>How much time do you have?</Text>
-          <Text style={styles.sectionSubtitle}>We'll shape the plan around you.</Text>
+          <Text style={styles.sectionSubtitle}>We will shape your stops around your schedule.</Text>
         </View>
 
-        {/* Time Selection Grid */}
         <View style={styles.gridContainer}>
-          {timeOptions.map((time) => {
+          {TIME_OPTIONS.map((time) => {
             const isSelected = selectedTime === time;
             return (
               <TouchableOpacity
                 key={time}
-                style={[
-                  styles.optionCard,
-                  isSelected && styles.selectedOptionCard,
-                ]}
+                style={[styles.optionCard, isSelected && styles.selectedOptionCard]}
                 activeOpacity={0.8}
-                onPress={() => setSelectedTime(time)}
+                onPress={() => {
+                  setSelectedTime(time);
+                  setError('');
+                }}
               >
                 <Text style={[styles.optionText, isSelected && styles.selectedOptionText]}>
                   {time}
                 </Text>
                 {isSelected && (
                   <View style={styles.checkIcon}>
-                    <Ionicons name="checkmark" size={14} color="#319795" />
+                    <Ionicons name="checkmark" size={14} color={COLORS.primary} />
                   </View>
                 )}
               </TouchableOpacity>
@@ -103,16 +111,30 @@ export default function PlanMyDayFormScreen({ navigation, onNext, onBack }) {
           })}
         </View>
 
-        {/* Continue Button */}
-        <TouchableOpacity 
-          style={styles.continueButton} 
-          activeOpacity={0.85}
-          onPress={handleNext}
-        >
-          <Text style={styles.continueButtonText}>Continue</Text>
-          <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
-        </TouchableOpacity>
+        {selectedTime === 'Custom' && (
+          <View style={styles.customBox}>
+            <Text style={styles.customLabel}>Custom duration (hours, 2–14)</Text>
+            <TextInput
+              style={styles.customInput}
+              value={customHoursText}
+              onChangeText={(t) => {
+                setCustomHoursText(t.replace(/[^0-9]/g, ''));
+                setError('');
+              }}
+              keyboardType="number-pad"
+              maxLength={2}
+              placeholder="e.g. 5"
+              placeholderTextColor={COLORS.textMuted}
+            />
+          </View>
+        )}
 
+        {error ? <Text style={styles.errorText}>{error}</Text> : null}
+
+        <TouchableOpacity style={styles.continueButton} activeOpacity={0.85} onPress={handleNext}>
+          <Text style={styles.continueButtonText}>Continue</Text>
+          <Ionicons name="arrow-forward" size={18} color={COLORS.white} />
+        </TouchableOpacity>
       </ScrollView>
     </SafeAreaView>
   );
@@ -121,7 +143,7 @@ export default function PlanMyDayFormScreen({ navigation, onNext, onBack }) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#FAF9F6',
+    backgroundColor: COLORS.background,
     paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight : 0,
   },
   scrollContent: {
@@ -138,11 +160,11 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: COLORS.surface,
     justifyContent: 'center',
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: COLORS.border,
     marginRight: 15,
   },
   headerTextContainer: {
@@ -151,17 +173,17 @@ const styles = StyleSheet.create({
   headerTitle: {
     fontSize: 22,
     fontWeight: '700',
-    color: '#1A365D',
-    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
+    color: COLORS.primaryDark,
+    fontFamily: SERIF_FONT,
   },
   headerSubtitle: {
     fontSize: 12,
-    color: '#718096',
+    color: COLORS.textSecondary,
     marginTop: 2,
   },
   progressBarBackground: {
     height: 4,
-    backgroundColor: '#E2E8F0',
+    backgroundColor: COLORS.border,
     borderRadius: 2,
     marginBottom: 20,
     overflow: 'hidden',
@@ -169,15 +191,15 @@ const styles = StyleSheet.create({
   progressBarFill: {
     width: '20%',
     height: '100%',
-    backgroundColor: '#319795',
+    backgroundColor: COLORS.primary,
   },
   imageContainer: {
     width: '100%',
-    height: 180,
+    height: 175,
     borderRadius: 16,
     overflow: 'hidden',
     marginBottom: 20,
-    backgroundColor: '#E2E8F0',
+    backgroundColor: COLORS.border,
   },
   image: {
     width: '100%',
@@ -189,51 +211,51 @@ const styles = StyleSheet.create({
   sectionCategory: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#319795',
+    color: COLORS.primary,
     letterSpacing: 1.2,
     marginBottom: 4,
   },
   sectionTitle: {
     fontSize: 24,
     fontWeight: '700',
-    color: '#1A365D',
+    color: COLORS.primaryDark,
     marginBottom: 4,
-    fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
+    fontFamily: SERIF_FONT,
   },
   sectionSubtitle: {
     fontSize: 13,
-    color: '#718096',
+    color: COLORS.textSecondary,
   },
   gridContainer: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-between',
-    marginBottom: 25,
+    marginBottom: 16,
   },
   optionCard: {
     width: '48%',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
+    backgroundColor: COLORS.surface,
+    borderRadius: 14,
     paddingVertical: 18,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: COLORS.border,
     marginBottom: 12,
     position: 'relative',
   },
   selectedOptionCard: {
-    backgroundColor: '#E6FFFA',
-    borderColor: '#319795',
+    backgroundColor: COLORS.primarySoft,
+    borderColor: COLORS.primary,
     borderWidth: 1.5,
   },
   optionText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#2D3748',
+    color: COLORS.text,
   },
   selectedOptionText: {
-    color: '#234E52',
+    color: COLORS.primaryDark,
     fontWeight: '700',
   },
   checkIcon: {
@@ -241,17 +263,46 @@ const styles = StyleSheet.create({
     top: 8,
     right: 10,
   },
+  customBox: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: 14,
+    marginBottom: 16,
+  },
+  customLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.textSecondary,
+    marginBottom: 8,
+  },
+  customInput: {
+    backgroundColor: COLORS.background,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 15,
+    color: COLORS.text,
+  },
+  errorText: {
+    color: COLORS.danger,
+    fontSize: 12.5,
+    marginBottom: 12,
+  },
   continueButton: {
-    backgroundColor: '#319795',
-    borderRadius: 12,
+    backgroundColor: COLORS.primary,
+    borderRadius: 14,
     paddingVertical: 15,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 10,
+    marginTop: 8,
   },
   continueButtonText: {
-    color: '#FFFFFF',
+    color: COLORS.white,
     fontSize: 16,
     fontWeight: '600',
     marginRight: 8,

@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { getRoomById } from '../services/bookingApi';
+import { formatLkr } from '../theme/tokens';
 
 export default function RoomDetailsScreen({
   room: initialRoom,
@@ -149,7 +150,7 @@ export default function RoomDetailsScreen({
               <View style={styles.infoTextWrap}>
                 <Text style={styles.infoLabel}>Rate</Text>
                 <Text style={styles.infoValue}>
-                  ${Number(room.price_per_night || 0).toFixed(2)} per night
+                  {formatLkr(room.price_per_night)} per night
                 </Text>
               </View>
             </View>
@@ -181,7 +182,7 @@ export default function RoomDetailsScreen({
       <View style={styles.bottomContainer}>
         <View>
           <Text style={styles.bottomPrice}>
-            ${Number(room.price_per_night || 0).toFixed(2)}
+            {formatLkr(room.price_per_night)}
           </Text>
           <Text style={styles.bottomPriceSub}>per night</Text>
         </View>

@@ -15,6 +15,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import BottomNavigation from '../components/BottomNavigation';
 import { getRooms } from '../services/bookingApi';
+import { formatLkr } from '../theme/tokens';
 
 export default function RoomsScreen({
   isLoggedIn = false,
@@ -178,7 +179,7 @@ export default function RoomsScreen({
                   <View style={styles.roomFooter}>
                     <View>
                       <Text style={styles.priceText}>
-                        ${Number(room.price_per_night || 0).toFixed(2)}
+                        {formatLkr(room.price_per_night)}
                       </Text>
                       <Text style={styles.perNightText}>per night</Text>
                     </View>

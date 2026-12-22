@@ -16,6 +16,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { checkRoomAvailability, createBooking } from '../services/bookingApi';
 import { getAuthToken, isTokenExpired, isSessionInvalidationError } from '../services/authStorage';
 import { useAuth } from '../context/AuthContext';
+import { formatLkr } from '../theme/tokens';
+
+const PHONE_REGEX = /^[\d\s+\-().]{6,25}$/;
 
 function toLocalISODate(date) {
   const y = date.getFullYear();
@@ -87,7 +90,8 @@ export default function RoomBookingScreen({
   const maxCapacity = Math.max(1, Number(room?.capacity || 2));
   const pricePerNight = Number(room?.price_per_night || 0);
   const nights = calculateNights(checkIn, checkOut);
-  const totalAmount = nights > 0 ? (nights * pricePerNight).toFixed(2) : '0.00';
+  const totalAmountNumber = nights > 0 ? nights * pricePerNight : 0;
+  const availReqCounterRef = useRef(0);
 
   const validateDates = useCallback(
     (inStr, outStr) => {
@@ -115,25 +119,33 @@ export default function RoomBookingScreen({
       return;
     }
 
+    const reqId = ++availReqCounterRef.current;
     setCheckingAvailability(true);
     setAvailabilityError('');
     try {
       const data = await checkRoomAvailability(room.id, checkIn.trim(), checkOut.trim());
+      if (availReqCounterRef.current !== reqId) return;
       setAvailabilityResult(data);
     } catch (err) {
+      if (availReqCounterRef.current !== reqId) return;
       setAvailabilityResult(null);
       setAvailabilityError(err?.message || 'Unable to check room availability.');
     } finally {
-      setCheckingAvailability(false);
+      if (availReqCounterRef.current === reqId) {
+        setCheckingAvailability(false);
+      }
     }
   }, [room?.id, checkIn, checkOut, validateDates]);
 
   useEffect(() => {
     if (!dateValidationError && room?.id) {
-      runAvailabilityCheck();
-    } else {
-      setAvailabilityResult(null);
+      const timer = setTimeout(() => {
+        runAvailabilityCheck();
+      }, 300);
+      return () => clearTimeout(timer);
     }
+    setAvailabilityResult(null);
+    return undefined;
   }, [checkIn, checkOut, room?.id, dateValidationError, runAvailabilityCheck]);
 
   const adjustCheckIn = (delta) => {
@@ -170,8 +182,20 @@ export default function RoomBookingScreen({
       return;
     }
 
-    if (!guestName.trim()) {
-      setSubmitError('Please enter the primary guest name.');
+    const trimmedGuestName = guestName.trim();
+    if (trimmedGuestName.length < 2 || trimmedGuestName.length > 100) {
+      setSubmitError('Primary guest name must be between 2 and 100 characters.');
+      return;
+    }
+
+    const trimmedPhone = guestPhone.trim();
+    if (trimmedPhone.length > 0 && !PHONE_REGEX.test(trimmedPhone)) {
+      setSubmitError('Phone number must be 6 to 25 valid characters.');
+      return;
+    }
+
+    if (notes.trim().length > 1000) {
+      setSubmitError('Special requests must be 1,000 characters or fewer.');
       return;
     }
 
@@ -350,16 +374,28 @@ export default function RoomBookingScreen({
                   size={16}
                   color={availabilityResult.is_available ? '#15803D' : '#991B1B'}
                 />
-                <Text
-                  style={[
-                    styles.availBadgeText,
-                    { color: availabilityResult.is_available ? '#15803D' : '#991B1B' },
-                  ]}
-                >
-                  {availabilityResult.is_available
-                    ? `Available for ${nights} ${nights === 1 ? 'night' : 'nights'}`
-                    : availabilityResult.reason || 'Unavailable for selected dates'}
-                </Text>
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={[
+                      styles.availBadgeText,
+                      { color: availabilityResult.is_available ? '#15803D' : '#991B1B' },
+                    ]}
+                  >
+                    {availabilityResult.is_available
+                      ? `Available for ${nights} ${nights === 1 ? 'night' : 'nights'}`
+                      : availabilityResult.reason || 'Unavailable for selected dates'}
+                  </Text>
+                  {!availabilityResult.is_available &&
+                    Array.isArray(availabilityResult.conflicting_bookings) &&
+                    availabilityResult.conflicting_bookings.length > 0 && (
+                      <Text style={{ fontSize: 11, color: '#991B1B', marginTop: 4 }}>
+                        Unavailable:{' '}
+                        {availabilityResult.conflicting_bookings
+                          .map((c) => `${String(c.check_in).slice(0, 10)} to ${String(c.check_out).slice(0, 10)}`)
+                          .join(', ')}
+                      </Text>
+                    )}
+                </View>
               </View>
             ) : null}
           </View>
@@ -460,12 +496,12 @@ export default function RoomBookingScreen({
             </View>
             <View style={styles.summaryRow}>
               <Text style={styles.summaryLabel}>Rate per night</Text>
-              <Text style={styles.summaryVal}>${pricePerNight.toFixed(2)}</Text>
+              <Text style={styles.summaryVal}>{formatLkr(pricePerNight)}</Text>
             </View>
             <View style={styles.summaryDivider} />
             <View style={styles.summaryRow}>
               <Text style={styles.totalLabel}>Total Amount</Text>
-              <Text style={styles.totalVal}>${totalAmount}</Text>
+              <Text style={styles.totalVal}>{formatLkr(totalAmountNumber)}</Text>
             </View>
           </View>
 
